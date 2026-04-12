@@ -19,6 +19,7 @@
   <script src="https://accounts.google.com/gsi/client" onload="console.log('Google Script Loaded')"></script>
   <script src="https://apis.google.com/js/api.js"></script>
   <script src="config.js"></script>
+  <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script>pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';</script>
@@ -1352,7 +1353,7 @@
     // A chave é carregada do arquivo config.js que foca ocultado pelo gitignore, funcionando como um arquivo .env para o frontend.
     const GOOGLE_CLIENT_ID = window.ENV?.GOOGLE_CLIENT_ID || "SEU_CLIENT_ID_AQUI.apps.googleusercontent.com";
     const DISCOVERY_DOC = 'https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest';
-    const SCOPES = 'https://www.googleapis.com/auth/calendar.events';
+    const SCOPES = 'https://www.googleapis.com/auth/calendar';
 
     let tokenClient;
     let gapiInited = false;
@@ -1379,19 +1380,15 @@
     }
     window.gisLoaded = gisLoaded;
 
-    async function exportToGoogleCalendar(selectedLabels, turmas, setToast) {
+    async function exportToGoogleCalendar(selectedLabels, turmas, config, setToast) {
       if (!gapiInited || !gisInited) {
-        setToast({ msg: 'Serviços do Google ainda carregando. Tente novamente em instantes.', type: 'error' });
+        setToast({ msg: 'Serviços do Google ainda carregando...', type: 'error' });
         return;
       }
 
-      setToast({ msg: 'Solicitando autorização do Google...', type: 'ok' });
-
       tokenClient.callback = async (resp) => {
-        if (resp.error !== undefined) {
-          throw (resp);
-        }
-        await createCalendarEvents(selectedLabels, turmas, setToast);
+        if (resp.error !== undefined) throw (resp);
+        await createCalendarEvents(selectedLabels, turmas, config, setToast);
       };
 
       if (gapi.client.getToken() === null) {
@@ -1401,19 +1398,28 @@
       }
     }
 
-    async function createCalendarEvents(selectedLabels, turmas, setToast) {
-      const semesterStart = '2026-05-11'; // Data estimada início 2026.1 UFCA
-      const semesterEnd = '2026-08-28';   // Data estimada fim 2026.1 UFCA
+    async function createCalendarEvents(selectedLabels, turmas, config, setToast) {
+      const { semesterStart, semesterEnd, includeLocation, includeTeacher, calendarName, reminderMinutes, colorId } = config;
       const until = semesterEnd.replace(/-/g, '') + 'T235959Z';
 
-      setToast({ msg: 'Enviando eventos para sua agenda...', type: 'ok' });
+      setToast({ msg: 'Iniciando sincronização...', type: 'ok' });
 
       try {
+        let targetCalendarId = 'primary';
+
+        // Criar novo calendário se solicitado
+        if (calendarName && calendarName.trim() !== 'Agenda Principal') {
+          setToast({ msg: `Criando calendário "${calendarName}"...`, type: 'ok' });
+          const newCal = await gapi.client.calendar.calendars.insert({
+            resource: { summary: calendarName }
+          });
+          targetCalendarId = newCal.result.id;
+        }
+
         const selectedObjects = selectedLabels.map(lbl => turmas.find(t => turmaLabel(t) === lbl)).filter(Boolean);
 
         for (const t of selectedObjects) {
           const slots = parseHorario(t.Horarios);
-          // Agrupar por dia para criar um evento recorrente por dia da semana
           const byDay = {};
           slots.forEach(s => {
             const day = s.slice(0, 3);
@@ -1427,8 +1433,8 @@
             const endHour = Math.max(...hours) + 2;
 
             const dayOffset = { 'SEG': 0, 'TER': 1, 'QUA': 2, 'QUI': 3, 'SEX': 4 }[day];
-            const firstDate = new Date(semesterStart);
-            while (firstDate.getDay() !== (dayOffset + 1)) { // +1 pois Date.getDay() 0=Dom, 1=Seg
+            const firstDate = new Date(semesterStart + 'T12:00:00'); // Evitar problemas de timezone no dia
+            while (firstDate.getDay() !== (dayOffset + 1)) {
               firstDate.setDate(firstDate.getDate() + 1);
             }
 
@@ -1436,24 +1442,141 @@
 
             const event = {
               'summary': `${t.Disciplina} (T${t.Turma})`,
-              'location': t.Local || 'UFCA',
-              'description': `Planejador Acadêmico UFCA\nDocente: ${t.Docentes}`,
+              'location': includeLocation ? (t.Local || 'UFCA') : '',
+              'description': `Planejador Acadêmico UFCA\n${includeTeacher ? `Docente: ${t.Docentes}` : ''}`,
               'start': { 'dateTime': `${startDateStr}T${String(startHour).padStart(2, '0')}:00:00`, 'timeZone': 'America/Fortaleza' },
               'end': { 'dateTime': `${startDateStr}T${String(endHour).padStart(2, '0')}:00:00`, 'timeZone': 'America/Fortaleza' },
               'recurrence': [`RRULE:FREQ=WEEKLY;UNTIL=${until};BYDAY=${{ 'SEG': 'MO', 'TER': 'TU', 'QUA': 'WE', 'QUI': 'TH', 'SEX': 'FR' }[day]}`],
+              'colorId': colorId,
+              'reminders': {
+                'useDefault': false,
+                'overrides': [
+                  { 'method': 'popup', 'minutes': parseInt(reminderMinutes) || 30 }
+                ]
+              }
             };
 
-            await gapi.client.calendar.events.insert({
-              'calendarId': 'primary',
-              'resource': event,
-            });
+            await gapi.client.calendar.events.insert({ 'calendarId': targetCalendarId, 'resource': event });
           }
         }
-        setToast({ msg: 'Tudo pronto! Seu horário foi salvo no Google Agenda.', type: 'ok' });
+        setToast({ msg: 'Sincronização concluída!', type: 'ok' });
+        setTimeout(() => window.open('https://calendar.google.com/calendar/u/0/r', '_blank'), 1500);
       } catch (err) {
-        console.error(err);
-        setToast({ msg: 'Erro ao criar eventos: ' + (err.result?.error?.message || err.message), type: 'error' });
+        setToast({ msg: 'Erro: ' + (err.result?.error?.message || err.message), type: 'error' });
       }
+    }
+
+    async function exportToImage(id, name) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const canvas = await html2canvas(el, {
+        backgroundColor: '#202124',
+        scale: 2 // Melhor qualidade
+      });
+      const link = document.createElement('a');
+      link.download = `grade_ufca_${name}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    }
+
+    function GoogleConfigModal({ onClose, onConfirm }) {
+      const [config, setConfig] = useState({
+        semesterStart: '2026-04-22',
+        semesterEnd: '2026-08-31',
+        includeLocation: true,
+        includeTeacher: true,
+        calendarName: 'Aulas UFCA 2026.1',
+        reminderMinutes: 30,
+        colorId: '9' // Blueberry
+      });
+
+      const colors = [
+        { id: '1', name: 'Alfazema', hex: '#7986cb' },
+        { id: '2', name: 'Sálvia', hex: '#33b679' },
+        { id: '3', name: 'Uva', hex: '#8e24aa' },
+        { id: '4', name: 'Flamingo', hex: '#e67c73' },
+        { id: '5', name: 'Banana', hex: '#f6bf26' },
+        { id: '6', name: 'Tangerina', hex: '#f4511e' },
+        { id: '7', name: 'Pavão', hex: '#039be5' },
+        { id: '9', name: 'Arando', hex: '#3f51b5' },
+        { id: '10', name: 'Manjericão', hex: '#0b8043' },
+        { id: '11', name: 'Tomate', hex: '#d50000' }
+      ];
+
+      return (
+        <div className="modal-overlay" onClick={e => e.target.className === 'modal-overlay' && onClose()}>
+          <div className="modal" style={{ maxWidth: '440px', maxHeight: '90vh' }}>
+            <div className="modal-header">
+              <div className="modal-title">Configurar Sincronização</div>
+              <button className="modal-close" onClick={onClose}>&times;</button>
+            </div>
+            <div className="modal-body gap-12" style={{ padding: '20px' }}>
+              <div className="gap-12">
+                <div style={{ fontSize: '13px', fontWeight: 600 }}>Destino</div>
+                <input type="text" className="modal-search" style={{ margin: 0 }}
+                  placeholder="Nome do novo calendário"
+                  value={config.calendarName} onChange={e => setConfig({ ...config, calendarName: e.target.value })} />
+                <div style={{ fontSize: '10px', color: 'var(--text3)' }}>Dica: Deixe "Agenda Principal" para salvar na sua agenda padrão.</div>
+
+                <div className="divider" />
+
+                <div style={{ fontSize: '13px', fontWeight: 600 }}>Cores e Alarmes</div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {colors.map(c => (
+                    <div key={c.id}
+                      onClick={() => setConfig({ ...config, colorId: c.id })}
+                      style={{
+                        width: '28px', height: '28px', borderRadius: '50%', backgroundColor: c.hex, cursor: 'pointer',
+                        border: config.colorId === c.id ? '3px solid #fff' : 'none',
+                        boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                      }} title={c.name} />
+                  ))}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 600 }}>Notificação</div>
+                  <input type="number" className="modal-search" style={{ margin: 0, width: '70px', padding: '6px' }}
+                    value={config.reminderMinutes} onChange={e => setConfig({ ...config, reminderMinutes: e.target.value })} />
+                  <div style={{ fontSize: '12px' }}>minutos antes</div>
+                </div>
+
+                <div className="divider" />
+
+                <div style={{ fontSize: '13px', fontWeight: 600 }}>Período Letivo (2026.1)</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontSize: '10px', color: 'var(--text3)', marginBottom: '4px' }}>Início (dia/mês/ano)</div>
+                    <input type="date" className="modal-search" style={{ margin: 0, padding: '8px' }}
+                      value={config.semesterStart} onChange={e => setConfig({ ...config, semesterStart: e.target.value })} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '10px', color: 'var(--text3)', marginBottom: '4px' }}>Fim (dia/mês/ano)</div>
+                    <input type="date" className="modal-search" style={{ margin: 0, padding: '8px' }}
+                      value={config.semesterEnd} onChange={e => setConfig({ ...config, semesterEnd: e.target.value })} />
+                  </div>
+                </div>
+
+                <div className="divider" />
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12px' }}>
+                    <input type="checkbox" checked={config.includeLocation} onChange={e => setConfig({ ...config, includeLocation: e.target.checked })} />
+                    Salas (Local)
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12px' }}>
+                    <input type="checkbox" checked={config.includeTeacher} onChange={e => setConfig({ ...config, includeTeacher: e.target.checked })} />
+                    Docentes
+                  </label>
+                </div>
+              </div>
+
+              <button className="btn btn-primary" style={{ width: '100%', marginTop: '12px' }} onClick={() => onConfirm(config)}>
+                Sincronizar Agora
+              </button>
+            </div>
+          </div>
+        </div>
+      );
     }
 
 
@@ -1665,19 +1788,19 @@
     // ── Início ────────────────────────────────────────────────────────────────────
     function Inicio({ curriculo, turmas, paid, selectedTurmas, setView }) {
       const aprov = Object.values(paid).filter(v => v === 'APROVADO').length;
-      const totalCH = useMemo(() =>
-        curriculo.filter(c => paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0),
-        [curriculo, paid]);
-      const remainObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO' && paid[c.Codigo] !== 'APROVADO').length;
+      const totalCHObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+      const currentCHObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO' && paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+      const currentCHOpta = curriculo.filter(c => c.Natureza !== 'OBRIGATORIO' && paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+      const targetCHOpta = 256;
 
       return (
         <div className="gap-12">
           <div className="stats-grid">
             {[
               { label: 'Aprovadas', value: aprov, sub: `de ${curriculo.length} disciplinas` },
-              { label: 'CH Integralizada', value: totalCH, sub: 'horas / 3168 h total' },
+              { label: 'CH Obrigatória', value: `${currentCHObrig}h`, sub: `de ${totalCHObrig}h total` },
+              { label: 'CH Optativa', value: `${currentCHOpta}h`, sub: `alvo: ${targetCHOpta}h` },
               { label: 'Na Grade', value: selectedTurmas.length, sub: 'disciplinas selecionadas' },
-              { label: 'Obrig. Restantes', value: remainObrig, sub: 'disciplinas obrigatórias' },
             ].map(s => (
               <div className="stat-card" key={s.label}>
                 <div className="stat-label">{s.label}</div>
@@ -1705,21 +1828,27 @@
             </div>
           </div>
 
-          <div className="card">
-            <div className="card-header"><div className="card-title">Como usar</div></div>
-            <div className="card-body gap-12">
-              {[
-                ['1', 'Disciplinas Pagas', 'Marque Concluído em tudo que já cursou. O sistema usa isso para verificar pré-requisitos automaticamente. Os itens estão agrupados por semestre — clique no cabeçalho para expandir/recolher.'],
-                ['2', 'Horário', 'Clique em qualquer célula da grade para ver turmas disponíveis filtradas por pré-requisito. O painel de carga horária avalia o total de horas selecionadas.'],
-              ].map(([n, t, d]) => (
-                <div key={n} style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
-                  <div style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--blue)', color: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, flexShrink: 0 }}>{n}</div>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--blue-l)', marginBottom: 2 }}>{t}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text2)', lineHeight: 1.6 }}>{d}</div>
-                  </div>
+          <div className="card" style={{ background: 'linear-gradient(145deg, var(--card), #323336)' }}>
+            <div className="card-header"><div className="card-title">Resumo do Curso</div></div>
+            <div className="card-body gap-12" style={{ padding: '20px' }}>
+              <div className="gap-12">
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                  <span style={{ fontWeight: 600 }}>Horas Obrigatórias</span>
+                  <span style={{ color: 'var(--text2)' }}>{Math.round(currentCHObrig / totalCHObrig * 100)}% concluído</span>
                 </div>
-              ))}
+                <div style={{ height: '8px', background: 'var(--border)', borderRadius: '4px', overflow: 'hidden' }}>
+                  <div style={{ width: `${(currentCHObrig / totalCHObrig) * 100}%`, height: '100%', background: 'var(--blue)', transition: 'width .5s' }} />
+                </div>
+              </div>
+              <div className="gap-12" style={{ marginTop: '4px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                  <span style={{ fontWeight: 600 }}>Horas Optativas</span>
+                  <span style={{ color: 'var(--text2)' }}>{currentCHOpta}h / 256h</span>
+                </div>
+                <div style={{ height: '8px', background: 'var(--border)', borderRadius: '4px', overflow: 'hidden' }}>
+                  <div style={{ width: `${Math.min((currentCHOpta / 256) * 100, 100)}%`, height: '100%', background: 'var(--teal)', transition: 'width .5s' }} />
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1734,7 +1863,22 @@
       const [openSections, setOpenSections] = useState(() => new Set());
 
       const aprov = Object.values(paid).filter(v => v === 'APROVADO').length;
-      const totalCH = curriculo.filter(c => paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+      const totalCHObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+      const currentCHObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO' && paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+
+      const currentCHOpta = curriculo.filter(c => c.Natureza !== 'OBRIGATORIO' && paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+      const targetCHOpta = 256;
+
+      function toggleSemester(nivel, mark) {
+        const rows = curriculo.filter(c => c.Nivel === nivel);
+        const newPaid = { ...paid };
+        rows.forEach(c => {
+          if (mark) newPaid[c.Codigo] = 'APROVADO';
+          else delete newPaid[c.Codigo];
+        });
+        setPaid(newPaid);
+        setDirty(true);
+      }
 
       function toggleSection(nivel) {
         setOpenSections(prev => {
@@ -1767,10 +1911,29 @@
 
       return (
         <div className="gap-12">
-          <div className="stats-grid" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
-            <div className="stat-card"><div className="stat-label">Aprovadas</div><div className="stat-value">{aprov}</div></div>
-            <div className="stat-card"><div className="stat-label">CH Integralizada</div><div className="stat-value">{totalCH}</div><div className="stat-sub">h de 3168</div></div>
-            <div className="stat-card"><div className="stat-label">Progresso</div><div className="stat-value">{Math.round(totalCH / 3168 * 100)}%</div><div className="stat-sub">da carga total</div></div>
+          <div className="card" style={{ background: 'linear-gradient(145deg, var(--card), #323336)' }}>
+            <div className="card-header"><div className="card-title">Situação da Carga Horária</div></div>
+            <div className="card-body gap-12" style={{ padding: '20px' }}>
+              <div className="gap-12">
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                  <span style={{ fontWeight: 600 }}>Obrigatórias ({totalCHObrig}h no currículo)</span>
+                  <span style={{ color: 'var(--text2)' }}>{currentCHObrig}h integralizadas</span>
+                </div>
+                <div style={{ height: '8px', background: 'var(--border)', borderRadius: '4px', overflow: 'hidden' }}>
+                  <div style={{ width: `${(currentCHObrig / totalCHObrig) * 100}%`, height: '100%', background: 'var(--blue)', transition: 'width .5s' }} />
+                </div>
+              </div>
+              <div className="gap-12" style={{ marginTop: '8px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                  <span style={{ fontWeight: 600 }}>Optativas (Exigido: 256h)</span>
+                  <span style={{ color: 'var(--text2)' }}>{currentCHOpta}h / 256h</span>
+                </div>
+                <div style={{ height: '8px', background: 'var(--border)', borderRadius: '4px', overflow: 'hidden' }}>
+                  <div style={{ width: `${Math.min((currentCHOpta / 256) * 100, 100)}%`, height: '100%', background: 'var(--teal)', transition: 'width .5s' }} />
+                </div>
+                {currentCHOpta >= 256 && <div style={{ fontSize: '10px', color: 'var(--green)', fontWeight: 600 }}>✓ Carga horária optativa concluída!</div>}
+              </div>
+            </div>
           </div>
 
           <div className="card">
@@ -1798,6 +1961,16 @@
                     <div className="accord-header" onClick={() => toggleSection(nivel)}>
                       <div className="accord-sem-label">{NIVEL_LABEL[nivel] || `${nivel} Semestre`}</div>
                       <div className="accord-meta">
+                        <div style={{ display: 'flex', gap: '8px', marginRight: '12px' }}>
+                          <button className="btn btn-ghost" style={{ padding: '2px 8px', fontSize: '10px' }}
+                            onClick={(e) => { e.stopPropagation(); toggleSemester(nivel, true); }}>
+                            Marcar Tudo
+                          </button>
+                          <button className="btn btn-ghost" style={{ padding: '2px 8px', fontSize: '10px' }}
+                            onClick={(e) => { e.stopPropagation(); toggleSemester(nivel, false); }}>
+                            Limpar
+                          </button>
+                        </div>
                         <span className="accord-progress">{aprovNivel}/{rows.length} concluídas</span>
                         <span className={`accord-chevron ${isOpen ? 'open' : ''}`}>▼</span>
                       </div>
@@ -2075,7 +2248,7 @@
     }
 
     // ── Horário 2026.1 ────────────────────────────────────────────────────────────
-    function Horario2026({ turmas, curriculo, paid, selectedTurmas, setSelectedTurmas, setDirty, setToast, onShowPrereqs }) {
+    function Horario2026({ turmas, curriculo, paid, selectedTurmas, setSelectedTurmas, setDirty, setToast, onShowPrereqs, onShowGoogleConfig }) {
 
 
       const [activeCell, setActiveCell] = useState(null);
@@ -2155,10 +2328,13 @@
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 {selectedTurmas.length > 0 && (
                   <div style={{ display: 'flex', gap: '8px' }}>
+                    <button className="btn btn-ghost" onClick={() => exportToImage('timetable-img', '2026_1')} style={{ padding: '7px 12px' }}>
+                      Baixar Imagem
+                    </button>
                     <button className="btn btn-ghost" onClick={() => exportToIcal(selectedTurmas, turmas)} style={{ padding: '7px 12px' }}>
                       Exportar .ics
                     </button>
-                    <button className="btn btn-primary" onClick={() => exportToGoogleCalendar(selectedTurmas, turmas, setToast)} style={{ padding: '7px 12px' }}>
+                    <button className="btn btn-primary" onClick={onShowGoogleConfig} style={{ padding: '7px 12px' }}>
                       Google Agenda
                     </button>
                   </div>
@@ -2169,7 +2345,7 @@
             </div>
             <div className="card-body" style={{ padding: 16 }}>
               {/* Desktop grid */}
-              <div className="timetable-wrap">
+              <div className="timetable-wrap" id="timetable-img">
                 <table className="timetable">
                   <thead>
                     <tr>
@@ -2298,6 +2474,7 @@
       const [loading, setLoading] = useState(true);
       const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
       const [activePrereq, setActivePrereq] = useState(null);
+      const [googleConfigOpen, setGoogleConfigOpen] = useState(false);
 
       useEffect(() => {
         if (typeof gapi !== 'undefined') gapiLoaded();
@@ -2459,7 +2636,7 @@
             <div className="content">
               {view === 'inicio' && <Inicio curriculo={curriculo} turmas={turmas} paid={paid} selectedTurmas={selectedTurmas} setView={setViewWithHash} />}
               {view === 'pagas' && <DisciplinasPagas curriculo={curriculo} paid={paid} setPaid={setPaid} setDirty={setDirty} setToast={setToast} onShowPrereqs={setActivePrereq} />}
-              {view === 'horario' && <Horario2026 turmas={turmas} curriculo={curriculo} paid={paid} selectedTurmas={selectedTurmas} setSelectedTurmas={setSelectedTurmas} setDirty={setDirty} setToast={setToast} onShowPrereqs={setActivePrereq} />}
+              {view === 'horario' && <Horario2026 turmas={turmas} curriculo={curriculo} paid={paid} selectedTurmas={selectedTurmas} setSelectedTurmas={setSelectedTurmas} setDirty={setDirty} setToast={setToast} onShowPrereqs={setActivePrereq} onShowGoogleConfig={() => setGoogleConfigOpen(true)} />}
             </div>
           </div>
           {toast && <Toast msg={toast.msg} type={toast.type} onDone={() => setToast(null)} />}
@@ -2468,6 +2645,15 @@
               subject={activePrereq}
               curriculo={curriculo}
               onClose={() => setActivePrereq(null)}
+            />
+          )}
+          {googleConfigOpen && (
+            <GoogleConfigModal
+              onClose={() => setGoogleConfigOpen(false)}
+              onConfirm={(config) => {
+                setGoogleConfigOpen(false);
+                exportToGoogleCalendar(selectedTurmas, turmas, config, setToast);
+              }}
             />
           )}
         </>
