@@ -8,41 +8,76 @@
   <meta name="description"
     content="Planejador Acadêmico para Engenharia Civil UFCA. Gerencie grade horária, pré-requisitos e progresso curricular.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
-    href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap"
     rel="stylesheet">
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
   <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://accounts.google.com/gsi/client" onload="console.log('Google Script Loaded')"></script>
+  <script src="https://apis.google.com/js/api.js"></script>
+  <script src="config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script>pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';</script>
   <style>
-    /* ── Design Tokens ── */
+    /* ── Design Tokens (Google Material Dark Blue) ── */
     :root {
-      --bg: #121212;
-      --card: #1E1E1E;
-      --border: #2D2D2D;
-      --text: rgba(255, 255, 255, 0.87);
-      --text2: rgba(255, 255, 255, 0.60);
-      --text3: rgba(255, 255, 255, 0.38);
-      --navy: #121212;
-      --navy2: #242424;
-      --blue: #BB86FC;
-      --blue-l: #D7B7FD;
-      --teal: #03DAC6;
-      --teal-l: #66EFE5;
-      --gold: #F59E0B;
-      --gold-l: #FBBF24;
-      --green: #03DAC6;
-      --green-l: rgba(3, 218, 198, 0.1);
-      --red: #CF6679;
-      --red-l: rgba(207, 102, 121, 0.15);
-      --amber: #FFB300;
-      --amber-l: rgba(255, 179, 0, 0.15);
-      --sidebar-w: 234px;
-      --radius: 12px;
-      --shadow: 0 8px 16px rgba(0, 0, 0, 0.5);
+      /* Fundo e Superfícies (Padrão Google Dark Theme) */
+      --bg: #202124;
+      /* Fundo principal do app */
+      --card: #292A2D;
+      /* Superfície de cards e painéis */
+      --border: #3C4043;
+      /* Bordas de separação sutis */
+
+      /* Tipografia */
+      --text: #E8EAED;
+      /* Texto principal (quase branco) */
+      --text2: #9AA0A6;
+      /* Texto secundário */
+      --text3: #80868B;
+      /* Texto desabilitado/Dicas */
+
+      /* Tons de Azul Escuro (Para sidebars, headers e tabelas) */
+      --navy: #172B4D;
+      /* Azul marinho profundo */
+      --navy2: #1E3A5F;
+      /* Azul marinho para destaque em tabelas */
+
+      /* Cores Principais do Google (Dark Mode) */
+      --blue: #8AB4F8;
+      /* Azul principal (Google Blue) */
+      --blue-l: #A8C7FA;
+      /* Azul claro para hover/foco */
+
+      --teal: #4DD0E1;
+      /* Ciano Material */
+      --teal-l: #80DEEA;
+
+      --gold: #FDE293;
+      /* Amarelo Google */
+      --gold-l: #FEEFC3;
+
+      --green: #81C995;
+      /* Verde Google (Sucesso) */
+      --green-l: rgba(129, 201, 149, 0.15);
+
+      --red: #F28B82;
+      /* Vermelho Google (Erro/Aviso) */
+      --red-l: rgba(242, 139, 130, 0.15);
+
+      --amber: #FDE293;
+      /* Âmbar Material */
+      --amber-l: rgba(253, 226, 147, 0.15);
+
+      /* Estrutura e Elevação Material Design 3 */
+      --sidebar-w: 260px;
+      --radius: 16px;
+      /* Bordas mais arredondadas (MD3) */
+      --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -1px rgba(0, 0, 0, 0.15);
     }
 
     *,
@@ -54,7 +89,7 @@
     }
 
     body {
-      font-family: 'Sora', sans-serif;
+      font-family: 'Roboto', sans-serif;
       background: var(--bg);
       color: var(--text);
       font-size: 14px;
@@ -170,6 +205,19 @@
       overflow: hidden;
     }
 
+    .chip {
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 6px 16px;
+      border-radius: 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      font-weight: 500;
+      transition: background .2s;
+    }
+
     .topbar {
       background: var(--card);
       border-bottom: 1px solid var(--border);
@@ -197,20 +245,22 @@
       display: flex;
       align-items: center;
       gap: 6px;
-      background: var(--teal);
-      color: #fff;
+      background: var(--blue);
+      color: #202124;
       border: none;
-      border-radius: 6px;
-      padding: 7px 18px;
-      font-size: 12px;
-      font-weight: 600;
+      border-radius: 24px;
+      padding: 8px 20px;
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0.25px;
       cursor: pointer;
-      transition: background .15s;
+      transition: background .2s, box-shadow .2s;
       font-family: inherit;
     }
 
     .topbar-save:hover {
-      background: var(--teal-l);
+      background: var(--blue-l);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     }
 
     .topbar-save:disabled {
@@ -249,7 +299,7 @@
       background: var(--card);
       border-radius: var(--radius);
       border: 1px solid var(--border);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, .06);
+      box-shadow: var(--shadow);
     }
 
     .card-header {
@@ -281,11 +331,12 @@
     /* ── Badges ── */
     .badge {
       display: inline-block;
-      font-size: 10px;
-      font-weight: 600;
-      padding: 2px 7px;
+      padding: 4px 12px;
       border-radius: 20px;
-      letter-spacing: .03em;
+      font-size: 11px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: .05em;
     }
 
     .badge-green {
@@ -379,9 +430,28 @@
     }
 
     /* ── Status Toggle Buttons ── */
-    .status-toggle-group {
-      display: flex;
-      gap: 3px;
+    .btn-paid-on {
+      background: var(--green);
+      color: #202124;
+      border: none;
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      text-transform: uppercase;
+    }
+
+    .btn-paid-off {
+      background: var(--border);
+      color: var(--text2);
+      border: none;
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      text-transform: uppercase;
     }
 
     .status-toggle-btn {
@@ -621,8 +691,8 @@
 
     .modal {
       background: var(--card);
-      border-radius: 12px;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, .25);
+      border-radius: 24px;
+      box-shadow: 0 24px 38px 3px rgba(0, 0, 0, 0.14), 0 9px 46px 8px rgba(0, 0, 0, 0.12), 0 11px 15px -7px rgba(0, 0, 0, 0.2);
       width: 500px;
       max-width: 95vw;
       max-height: 82vh;
@@ -773,8 +843,8 @@
     /* ── Stats ── */
     .stats-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
     }
 
     .stat-card {
@@ -1206,17 +1276,25 @@
       }
 
       /* Otimização de tabelas no mobile */
-      .tbl th:nth-child(1), .tbl td:nth-child(1), /* Código */
-      .tbl th:nth-child(3), .tbl td:nth-child(3), /* Tipo */
-      .tbl th:nth-child(4), .tbl td:nth-child(4)  /* CH */ {
+      .tbl th:nth-child(1),
+      .tbl td:nth-child(1),
+      /* Código */
+      .tbl th:nth-child(3),
+      .tbl td:nth-child(3),
+      /* Tipo */
+      .tbl th:nth-child(4),
+      .tbl td:nth-child(4)
+
+      /* CH */
+        {
         display: none;
       }
-      
+
       .status-toggle-btn {
         padding: 6px 8px;
         font-size: 9px;
       }
-      
+
       .tt-mobile-slot {
         padding: 14px;
       }
@@ -1236,6 +1314,7 @@
       background: #C8D3E2;
       border-radius: 4px;
     }
+
     @media (max-width: 768px) {
       .tt-desktop-only {
         display: none !important;
@@ -1269,6 +1348,114 @@
       try { return new Function(`return (${s})`)(); } catch (e) { return true; }
     }
 
+    // ── Google Calendar Integration ───────────────────────────────────────────────
+    // A chave é carregada do arquivo config.js que foca ocultado pelo gitignore, funcionando como um arquivo .env para o frontend.
+    const GOOGLE_CLIENT_ID = window.ENV?.GOOGLE_CLIENT_ID || "SEU_CLIENT_ID_AQUI.apps.googleusercontent.com";
+    const DISCOVERY_DOC = 'https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest';
+    const SCOPES = 'https://www.googleapis.com/auth/calendar.events';
+
+    let tokenClient;
+    let gapiInited = false;
+    let gisInited = false;
+
+    function gapiLoaded() {
+      gapi.load('client', async () => {
+        await gapi.client.init({
+          discoveryDocs: [DISCOVERY_DOC],
+        });
+        gapiInited = true;
+      });
+    }
+    // Chame isso assim que o script for carregado ou no useEffect
+    window.gapiLoaded = gapiLoaded;
+
+    function gisLoaded() {
+      tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: GOOGLE_CLIENT_ID,
+        scope: SCOPES,
+        callback: '', // definido na hora do uso
+      });
+      gisInited = true;
+    }
+    window.gisLoaded = gisLoaded;
+
+    async function exportToGoogleCalendar(selectedLabels, turmas, setToast) {
+      if (!gapiInited || !gisInited) {
+        setToast({ msg: 'Serviços do Google ainda carregando. Tente novamente em instantes.', type: 'error' });
+        return;
+      }
+
+      setToast({ msg: 'Solicitando autorização do Google...', type: 'ok' });
+
+      tokenClient.callback = async (resp) => {
+        if (resp.error !== undefined) {
+          throw (resp);
+        }
+        await createCalendarEvents(selectedLabels, turmas, setToast);
+      };
+
+      if (gapi.client.getToken() === null) {
+        tokenClient.requestAccessToken({ prompt: 'consent' });
+      } else {
+        tokenClient.requestAccessToken({ prompt: '' });
+      }
+    }
+
+    async function createCalendarEvents(selectedLabels, turmas, setToast) {
+      const semesterStart = '2026-05-11'; // Data estimada início 2026.1 UFCA
+      const semesterEnd = '2026-08-28';   // Data estimada fim 2026.1 UFCA
+      const until = semesterEnd.replace(/-/g, '') + 'T235959Z';
+
+      setToast({ msg: 'Enviando eventos para sua agenda...', type: 'ok' });
+
+      try {
+        const selectedObjects = selectedLabels.map(lbl => turmas.find(t => turmaLabel(t) === lbl)).filter(Boolean);
+
+        for (const t of selectedObjects) {
+          const slots = parseHorario(t.Horarios);
+          // Agrupar por dia para criar um evento recorrente por dia da semana
+          const byDay = {};
+          slots.forEach(s => {
+            const day = s.slice(0, 3);
+            const hour = parseInt(s.slice(3));
+            if (!byDay[day]) byDay[day] = [];
+            byDay[day].push(hour);
+          });
+
+          for (const [day, hours] of Object.entries(byDay)) {
+            const startHour = Math.min(...hours);
+            const endHour = Math.max(...hours) + 2;
+
+            const dayOffset = { 'SEG': 0, 'TER': 1, 'QUA': 2, 'QUI': 3, 'SEX': 4 }[day];
+            const firstDate = new Date(semesterStart);
+            while (firstDate.getDay() !== (dayOffset + 1)) { // +1 pois Date.getDay() 0=Dom, 1=Seg
+              firstDate.setDate(firstDate.getDate() + 1);
+            }
+
+            const startDateStr = firstDate.toISOString().split('T')[0];
+
+            const event = {
+              'summary': `${t.Disciplina} (T${t.Turma})`,
+              'location': t.Local || 'UFCA',
+              'description': `Planejador Acadêmico UFCA\nDocente: ${t.Docentes}`,
+              'start': { 'dateTime': `${startDateStr}T${String(startHour).padStart(2, '0')}:00:00`, 'timeZone': 'America/Fortaleza' },
+              'end': { 'dateTime': `${startDateStr}T${String(endHour).padStart(2, '0')}:00:00`, 'timeZone': 'America/Fortaleza' },
+              'recurrence': [`RRULE:FREQ=WEEKLY;UNTIL=${until};BYDAY=${{ 'SEG': 'MO', 'TER': 'TU', 'QUA': 'WE', 'QUI': 'TH', 'SEX': 'FR' }[day]}`],
+            };
+
+            await gapi.client.calendar.events.insert({
+              'calendarId': 'primary',
+              'resource': event,
+            });
+          }
+        }
+        setToast({ msg: 'Tudo pronto! Seu horário foi salvo no Google Agenda.', type: 'ok' });
+      } catch (err) {
+        console.error(err);
+        setToast({ msg: 'Erro ao criar eventos: ' + (err.result?.error?.message || err.message), type: 'error' });
+      }
+    }
+
 
 
     async function fetchCSV(url) {
@@ -1284,10 +1471,10 @@
     }
 
     async function fetchPDFText(urlOrFile) {
-      const data = typeof urlOrFile === 'string' 
+      const data = typeof urlOrFile === 'string'
         ? await fetch(urlOrFile).then(r => r.arrayBuffer())
         : await urlOrFile.arrayBuffer();
-      
+
       const pdf = await pdfjsLib.getDocument({ data }).promise;
       let fullText = "";
       for (let i = 1; i <= pdf.numPages; i++) {
@@ -1303,26 +1490,26 @@
     function scrapPDFTurmas(text) {
       const turmas = [];
       const blocks = text.split(/(?=[A-Z]{2,4}\d{4}\s+-\s+)/); // Divide por código de disciplina
-      
+
       blocks.forEach(block => {
         const headerMatch = block.match(/^([A-Z]{2,4}\d{4})\s+-\s+(.*?)(?=\s+\d{2}\s+|$)/);
         if (!headerMatch) return;
-        
+
         const codigo = headerMatch[1];
         const disciplina = headerMatch[2].trim();
-        
+
         // Encontrar turmas dentro do bloco
         const turmaParts = block.split(/(?=Turma:\s+\d{2})/);
         turmaParts.forEach(tp => {
           const tMatch = tp.match(/Turma:\s+(\d{2})/);
           if (!tMatch) return;
-          
+
           const turma = tMatch[1];
           const docentes = (tp.match(/Docente\(s\):\s*(.*?)(?=\s+Horário:|$)/s) || ["", ""])[1].trim();
           const horarios = (tp.match(/Horário:\s*(.*?)(?=\s+Local:|$)/s) || ["", ""])[1].trim();
           const local = (tp.match(/Local:\s*(.*?)(?=\s+Matrículas|$)/s) || ["", ""])[1].trim();
           const ch = (tp.match(/CH:\s*(\d+)/) || ["", ""])[1];
-          
+
           if (horarios) {
             turmas.push({
               Codigo: codigo,
@@ -1345,11 +1532,11 @@
       // Procura padrões como "1º Semestre", "2º Semestre" etc ou códigos de disciplina
       const lines = text.split('\n');
       let currentNivel = "-";
-      
+
       lines.forEach(line => {
         const nivelMatch = line.match(/(\d+)º\s+Semestre/i);
         if (nivelMatch) currentNivel = nivelMatch[1] + "º";
-        
+
         // Match: CODIGO DISCIPLINA CH NATUREZA
         // Ex: ECI0002 ALGEBRA LINEAR 64 OBRIGATORIO
         const discMatch = line.match(/([A-Z]{2,4}\d{4})\s+(.*?)\s+(\d{2,3})\s+(OBRIGATORIO|OPTATIVO)/);
@@ -1502,24 +1689,27 @@
 
           {/* Quick Nav (Mobile Only) */}
           <div className="tt-mobile">
-             <div className="stats-grid" style={{ marginTop: '4px' }}>
-                {[
-                  { id: 'pagas', label: 'Disciplinas Pagas', icon: '✓', color: 'var(--blue)' },
-                  { id: 'horario', label: 'Ver Horário', icon: '📅', color: 'var(--teal)' },
-                ].map(n => (
-                  <div key={n.id} className="stat-card" style={{ cursor: 'pointer', borderLeft: `4px solid ${n.color}` }} onClick={() => setView(n.id)}>
-                    <div style={{ fontSize: '20px', marginBottom: '4px' }}>{n.icon}</div>
-                    <div style={{ fontWeight: 700, fontSize: '12px' }}>{n.label}</div>
+            <div className="stats-grid" style={{ marginTop: '4px' }}>
+              {[
+                { id: 'pagas', label: 'Checklist Curricular', icon: 'task_alt', color: '#8AB4F8', sub: 'Marque o que já pagou' },
+                { id: 'horario', label: 'Planejar Horário', icon: 'calendar_month', color: '#81C995', sub: 'Monte sua nova grade' },
+              ].map(n => (
+                <div key={n.id} className="stat-card" style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', padding: '20px' }} onClick={() => setView(n.id)}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
+                    <div className="material-icons" style={{ fontSize: '28px', color: n.color }}>{n.icon}</div>
+                    <div style={{ fontWeight: 700, fontSize: '15px' }}>{n.label}</div>
                   </div>
-                ))}
-             </div>
+                  <div style={{ fontSize: '12px', color: 'var(--text2)' }}>{n.sub}</div>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="card">
             <div className="card-header"><div className="card-title">Como usar</div></div>
             <div className="card-body gap-12">
               {[
-                ['1', 'Disciplinas Pagas', 'Marque APROVADO em tudo que já cursou. O sistema usa isso para verificar pré-requisitos automaticamente. Os itens estão agrupados por semestre — clique no cabeçalho para expandir/recolher.'],
+                ['1', 'Disciplinas Pagas', 'Marque Concluído em tudo que já cursou. O sistema usa isso para verificar pré-requisitos automaticamente. Os itens estão agrupados por semestre — clique no cabeçalho para expandir/recolher.'],
                 ['2', 'Horário', 'Clique em qualquer célula da grade para ver turmas disponíveis filtradas por pré-requisito. O painel de carga horária avalia o total de horas selecionadas.'],
               ].map(([n, t, d]) => (
                 <div key={n} style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
@@ -1545,25 +1735,6 @@
 
       const aprov = Object.values(paid).filter(v => v === 'APROVADO').length;
       const totalCH = curriculo.filter(c => paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
-
-      function setStatus(codigo, val) {
-        const oldVal = paid[codigo] || '';
-        // Impact warning: removing approval might block other disciplines
-        if (oldVal === 'APROVADO' && val !== 'APROVADO') {
-          const impacted = curriculo.filter(c =>
-            c.Codigo !== codigo && (c.Pre_Requisitos || '').includes(codigo)
-          );
-          if (impacted.length > 0) {
-            const name = curriculo.find(c => c.Codigo === codigo)?.Disciplina || codigo;
-            setToast({
-              msg: `Atenção: ${impacted.length} disciplina${impacted.length !== 1 ? 's' : ''} ${impacted.length !== 1 ? 'têm' : 'tem'} "${name}" como pré-requisito.`,
-              type: 'warn'
-            });
-          }
-        }
-        setPaid(p => ({ ...p, [codigo]: val }));
-        setDirty(true);
-      }
 
       function toggleSection(nivel) {
         setOpenSections(prev => {
@@ -1627,7 +1798,7 @@
                     <div className="accord-header" onClick={() => toggleSection(nivel)}>
                       <div className="accord-sem-label">{NIVEL_LABEL[nivel] || `${nivel} Semestre`}</div>
                       <div className="accord-meta">
-                        <span className="accord-progress">{aprovNivel}/{rows.length} aprovadas</span>
+                        <span className="accord-progress">{aprovNivel}/{rows.length} concluídas</span>
                         <span className={`accord-chevron ${isOpen ? 'open' : ''}`}>▼</span>
                       </div>
                     </div>
@@ -1640,7 +1811,7 @@
                               <th>Disciplina</th>
                               <th style={{ width: 90 }}>Tipo</th>
                               <th style={{ width: 52 }}>CH</th>
-                              <th style={{ width: 230 }}>Status</th>
+                              <th style={{ width: 150, textAlign: 'right' }}>Status</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1649,9 +1820,9 @@
                               return (
                                 <tr key={c.Codigo} className={c.Natureza === 'OBRIGATORIO' ? 'obrig' : 'opta'}>
                                   <td><span style={{ fontFamily: 'JetBrains Mono,monospace', fontSize: 11, color: 'var(--text2)' }}>{c.Codigo}</span></td>
-                                    <td 
-                                    style={{ 
-                                      fontWeight: status === 'APROVADO' ? 600 : 400, 
+                                  <td
+                                    style={{
+                                      fontWeight: status === 'APROVADO' ? 600 : 400,
                                       color: status === 'APROVADO' ? 'var(--green)' : 'var(--text)',
                                       cursor: 'pointer'
                                     }}
@@ -1666,24 +1837,19 @@
 
                                   <td><span className={`badge ${c.Natureza === 'OBRIGATORIO' ? 'badge-blue' : 'badge-teal'}`}>{c.Natureza === 'OBRIGATORIO' ? 'Obrig.' : 'Optativa'}</span></td>
                                   <td style={{ textAlign: 'center', fontFamily: 'JetBrains Mono,monospace', fontSize: 12 }}>{c.CH_Total}</td>
-                                  <td>
-                                    <div className="status-toggle-group">
-                                      <button id={`btn-aprov-${c.Codigo}`}
-                                        className={`status-toggle-btn ${status === 'APROVADO' ? 'active-aprovado' : ''}`}
-                                        onClick={() => setStatus(c.Codigo, status === 'APROVADO' ? '' : 'APROVADO')}>
-                                        [OK] Aprovado
-                                      </button>
-                                      <button id={`btn-curs-${c.Codigo}`}
-                                        className={`status-toggle-btn ${status === 'CURSANDO' ? 'active-cursando' : ''}`}
-                                        onClick={() => setStatus(c.Codigo, status === 'CURSANDO' ? '' : 'CURSANDO')}>
-                                        [..] Cursando
-                                      </button>
-                                      <button id={`btn-reprov-${c.Codigo}`}
-                                        className={`status-toggle-btn ${status === 'REPROVADO' ? 'active-reprovado' : ''}`}
-                                        onClick={() => setStatus(c.Codigo, status === 'REPROVADO' ? '' : 'REPROVADO')}>
-                                        [X] Reprovado
-                                      </button>
-                                    </div>
+                                  <td style={{ textAlign: 'right' }}>
+                                    <button
+                                      className={status === 'APROVADO' ? 'btn-paid-on' : 'btn-paid-off'}
+                                      onClick={() => {
+                                        const newPaid = { ...paid };
+                                        if (status === 'APROVADO') delete newPaid[c.Codigo];
+                                        else newPaid[c.Codigo] = 'APROVADO';
+                                        setPaid(newPaid);
+                                        setDirty(true);
+                                      }}
+                                    >
+                                      {status === 'APROVADO' ? 'Concluído' : 'Pendente'}
+                                    </button>
                                   </td>
                                 </tr>
                               );
@@ -1713,11 +1879,11 @@
       const parsePrereqs = (str) => {
         if (!str || !str.trim()) return [];
         let clean = str.replace(/G:/g, '').trim();
-        
+
         // Separa as opções principais (OU)
         // Heurística simples: divide por OU fora de parênteses
         const options = clean.split(/\bOU\b/).map(o => o.trim());
-        
+
         return options.map(opt => {
           // Dentro de cada opção, separa os requisitos (E)
           const requirements = opt.match(/[A-Z]{2,4}\d{4}/g) || [];
@@ -1818,7 +1984,7 @@
                   return (
                     <div className="modal-item" key={label}>
                       <div>
-                        <div className="modal-item-name" 
+                        <div className="modal-item-name"
                           style={{ cursor: 'pointer' }}
                           title="Clique para ver pré-requisitos"
                           onClick={(e) => {
@@ -1883,8 +2049,8 @@
                 <div key={s} className={`tt-mobile-slot ${cls}`} onClick={() => onCellClick(activeDay, s)}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                     <div className="tt-mobile-time">{SLOT_LABELS[String(s).padStart(2, '0')]}</div>
-                    {cls === 'filled' && <span className="badge badge-blue" style={{fontSize: '8px'}}>OCUPADO</span>}
-                    {cls === 'conflict' && <span className="badge badge-red" style={{fontSize: '8px'}}>CONFLITO</span>}
+                    {cls === 'filled' && <span className="badge badge-blue" style={{ fontSize: '8px' }}>OCUPADO</span>}
+                    {cls === 'conflict' && <span className="badge badge-red" style={{ fontSize: '8px' }}>CONFLITO</span>}
                   </div>
                   {labels.length > 0
                     ? labels.map((lbl, i) => {
@@ -1988,9 +2154,14 @@
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 {selectedTurmas.length > 0 && (
-                  <button className="btn btn-ghost" onClick={() => exportToIcal(selectedTurmas, turmas)} style={{padding:'7px 12px'}}>
-                    Exportar Agenda
-                  </button>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button className="btn btn-ghost" onClick={() => exportToIcal(selectedTurmas, turmas)} style={{ padding: '7px 12px' }}>
+                      Exportar .ics
+                    </button>
+                    <button className="btn btn-primary" onClick={() => exportToGoogleCalendar(selectedTurmas, turmas, setToast)} style={{ padding: '7px 12px' }}>
+                      Google Agenda
+                    </button>
+                  </div>
                 )}
                 <span className="badge badge-navy">{selectedTurmas.length} selecionadas</span>
                 <span className="badge badge-teal">{totalCH}h total</span>
@@ -2129,6 +2300,11 @@
       const [activePrereq, setActivePrereq] = useState(null);
 
       useEffect(() => {
+        if (typeof gapi !== 'undefined') gapiLoaded();
+        if (typeof google !== 'undefined') gisLoaded();
+      }, []);
+
+      useEffect(() => {
         const handleHash = () => {
           const h = window.location.hash.replace('#', '') || 'inicio';
           if (NAV.some(n => n.id === h)) setView(h);
@@ -2148,29 +2324,16 @@
 
       async function loadAll() {
         try {
-          // 1. Carregar currículo (prioriza PDF se disponível, senão CSV)
-          let curr;
-          try {
-            const currText = await fetchPDFText('./data/relatorio_estrutura_curricular.pdf');
-            curr = scrapPDFCurriculo(currText);
-            if (curr.length === 0) throw new Error("PDF vazio");
-          } catch (e) {
-            curr = await fetchCSV('./data/estrutura_curricular.csv');
-          }
-          
-          // 2. Carregar turmas (localStorage > PDF > CSV)
+          // 1. Carregar currículo (Sempre CSV para velocidade)
+          const curr = await fetchCSV('./data/estrutura_curricular.csv');
+
+          // 2. Carregar turmas (localStorage > CSV)
           let turmasRaw;
           const custom = localStorage.getItem('ufca_turmas_customizadas');
           if (custom) {
             turmasRaw = JSON.parse(custom);
           } else {
-            try {
-              const turmasText = await fetchPDFText('./data/turmas_2026_1.pdf');
-              turmasRaw = scrapPDFTurmas(turmasText);
-              if (turmasRaw.length === 0) throw new Error("PDF vazio");
-            } catch (e) {
-              turmasRaw = await fetchCSV('./data/turmas_2026_1.csv');
-            }
+            turmasRaw = await fetchCSV('./data/turmas_2026_1.csv');
           }
 
           // 3. Processar e enriquecer turmas (Portando lógica do Python + Equivalências)
@@ -2297,8 +2460,6 @@
               {view === 'inicio' && <Inicio curriculo={curriculo} turmas={turmas} paid={paid} selectedTurmas={selectedTurmas} setView={setViewWithHash} />}
               {view === 'pagas' && <DisciplinasPagas curriculo={curriculo} paid={paid} setPaid={setPaid} setDirty={setDirty} setToast={setToast} onShowPrereqs={setActivePrereq} />}
               {view === 'horario' && <Horario2026 turmas={turmas} curriculo={curriculo} paid={paid} selectedTurmas={selectedTurmas} setSelectedTurmas={setSelectedTurmas} setDirty={setDirty} setToast={setToast} onShowPrereqs={setActivePrereq} />}
-
-              {view === 'upload' && <UploadCSV onUploaded={() => { loadAll(); setToast({ msg: 'Turmas atualizadas!', type: 'ok' }); }} />}
             </div>
           </div>
           {toast && <Toast msg={toast.msg} type={toast.type} onDone={() => setToast(null)} />}

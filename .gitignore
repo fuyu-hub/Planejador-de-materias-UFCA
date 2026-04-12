@@ -1,0 +1,6 @@
+# Local environments
+.env
+.env.local
+
+# Frontend mock env
+# Removido para o site hospedado conseguir acessar as chaves
