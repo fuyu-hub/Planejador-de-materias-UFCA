@@ -1,0 +1,2135 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Planejador Acadêmico · UFCA Eng. Civil</title>
+  <meta name="description"
+    content="Planejador Acadêmico para Engenharia Civil UFCA. Gerencie grade horária, pré-requisitos e progresso curricular.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet">
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <style>
+    /* ── Design Tokens ── */
+    :root {
+      --bg: #121212;
+      --card: #1E1E1E;
+      --border: #2D2D2D;
+      --text: rgba(255, 255, 255, 0.87);
+      --text2: rgba(255, 255, 255, 0.60);
+      --text3: rgba(255, 255, 255, 0.38);
+      --navy: #121212;
+      --navy2: #242424;
+      --blue: #BB86FC;
+      --blue-l: #D7B7FD;
+      --teal: #03DAC6;
+      --teal-l: #66EFE5;
+      --gold: #F59E0B;
+      --gold-l: #FBBF24;
+      --green: #03DAC6;
+      --green-l: rgba(3, 218, 198, 0.1);
+      --red: #CF6679;
+      --red-l: rgba(207, 102, 121, 0.15);
+      --amber: #FFB300;
+      --amber-l: rgba(255, 179, 0, 0.15);
+      --sidebar-w: 234px;
+      --radius: 12px;
+      --shadow: 0 8px 16px rgba(0, 0, 0, 0.5);
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Sora', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.5;
+      overflow-x: hidden;
+      transition: background .2s, color .2s;
+    }
+
+    /* ── Layout ── */
+    #root {
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .sidebar {
+      width: var(--sidebar-w);
+      min-width: var(--sidebar-w);
+      background: var(--navy);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      overflow-x: hidden;
+      z-index: 100;
+      transition: transform .3s;
+    }
+
+    .sidebar-logo {
+      padding: 20px 16px 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, .1);
+    }
+
+    .sidebar-logo-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #fff;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .sidebar-logo-sub {
+      font-size: 10px;
+      color: rgba(255, 255, 255, .45);
+      margin-top: 2px;
+    }
+
+    .sidebar-section {
+      padding: 14px 8px 4px;
+    }
+
+    .sidebar-section-label {
+      font-size: 9px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, .3);
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      padding: 0 8px;
+      margin-bottom: 4px;
+    }
+
+    .sidebar-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      color: rgba(255, 255, 255, .6);
+      font-size: 13px;
+      font-weight: 400;
+      transition: all .15s;
+      user-select: none;
+    }
+
+    .sidebar-item:hover {
+      background: rgba(255, 255, 255, .08);
+      color: #fff;
+    }
+
+    .sidebar-item.active {
+      background: var(--blue);
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .sidebar-bottom {
+      margin-top: auto;
+      padding: 12px;
+      border-top: 1px solid rgba(255, 255, 255, .1);
+    }
+
+    .sidebar-stat {
+      font-size: 10px;
+      color: rgba(255, 255, 255, .35);
+      text-align: center;
+      line-height: 1.6;
+      margin-bottom: 8px;
+    }
+
+    .sidebar-stat strong {
+      color: rgba(255, 255, 255, .7);
+      font-size: 11px;
+    }
+
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .topbar {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+      height: 54px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .topbar-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--blue-l);
+    }
+
+    .topbar-sub {
+      font-size: 11px;
+      color: var(--text3);
+      margin-top: 1px;
+    }
+
+    .topbar-save {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--teal);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 7px 18px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .15s;
+      font-family: inherit;
+    }
+
+    .topbar-save:hover {
+      background: var(--teal-l);
+    }
+
+    .topbar-save:disabled {
+      opacity: .6;
+      cursor: not-allowed;
+    }
+
+    .save-indicator {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--gold-l);
+      animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+
+      0%,
+      100% {
+        opacity: 1
+      }
+
+      50% {
+        opacity: .3
+      }
+    }
+
+    .content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+    }
+
+    /* ── Cards ── */
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .06);
+    }
+
+    .card-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .card-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--blue-l);
+    }
+
+    .card-sub {
+      font-size: 11px;
+      color: var(--text3);
+      margin-top: 2px;
+    }
+
+    .card-body {
+      padding: 18px;
+    }
+
+    /* ── Badges ── */
+    .badge {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 20px;
+      letter-spacing: .03em;
+    }
+
+    .badge-green {
+      background: var(--green-l);
+      color: var(--green);
+    }
+
+    .badge-red {
+      background: var(--red-l);
+      color: var(--red);
+    }
+
+    .badge-amber {
+      background: var(--amber-l);
+      color: var(--amber);
+    }
+
+    .badge-blue {
+      background: rgba(187, 134, 252, .15);
+      color: var(--blue-l);
+    }
+
+    .badge-teal {
+      background: rgba(3, 218, 198, .15);
+      color: var(--teal-l);
+    }
+
+    .badge-gray {
+      background: #242424;
+      color: var(--text3);
+    }
+
+    .badge-navy {
+      background: var(--navy);
+      color: #fff;
+    }
+
+    .badge-gold {
+      background: var(--amber-l);
+      color: var(--gold);
+    }
+
+    /* ── Tables ── */
+    .tbl {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .tbl th {
+      background: var(--navy);
+      color: #fff;
+      padding: 10px 12px;
+      text-align: left;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .05em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .tbl th:first-child {
+      border-radius: 6px 0 0 0;
+    }
+
+    .tbl th:last-child {
+      border-radius: 0 6px 0 0;
+    }
+
+    .tbl td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+      color: var(--text);
+    }
+
+    .tbl tr:last-child td {
+      border-bottom: none;
+    }
+
+    .tbl tr:hover td {
+      background: rgba(66, 133, 244, .04);
+    }
+
+    .tbl tr.obrig td {
+      border-left: 3px solid var(--blue-l);
+    }
+
+    .tbl tr.opta td {
+      border-left: 3px solid var(--teal-l);
+    }
+
+    /* ── Status Toggle Buttons ── */
+    .status-toggle-group {
+      display: flex;
+      gap: 3px;
+    }
+
+    .status-toggle-btn {
+      border: 1.5px solid var(--border);
+      border-radius: 5px;
+      padding: 4px 9px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      background: transparent;
+      color: var(--text3);
+      font-family: inherit;
+      transition: all .12s;
+      white-space: nowrap;
+    }
+
+    .status-toggle-btn:hover {
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    .status-toggle-btn.active-aprovado {
+      background: var(--green-l);
+      color: var(--green);
+      border-color: var(--green);
+    }
+
+    .status-toggle-btn.active-cursando {
+      background: var(--amber-l);
+      color: var(--amber);
+      border-color: var(--amber);
+    }
+
+    .status-toggle-btn.active-reprovado {
+      background: var(--red-l);
+      color: var(--red);
+      border-color: var(--red);
+    }
+
+    /* ── Accordion ── */
+    .accord-section {
+      border-bottom: 1px solid var(--border);
+    }
+
+    .accord-section:last-child {
+      border-bottom: none;
+    }
+
+    .accord-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 18px;
+      cursor: pointer;
+      user-select: none;
+      background: var(--bg);
+      transition: background .15s;
+      gap: 8px;
+    }
+
+    .accord-header:hover {
+      background: rgba(66, 133, 244, .06);
+    }
+
+    .accord-sem-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--blue-l);
+    }
+
+    .accord-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .accord-progress {
+      font-size: 11px;
+      color: var(--text3);
+    }
+
+    .accord-chevron {
+      font-size: 10px;
+      color: var(--text3);
+      transition: transform .2s;
+      display: inline-block;
+    }
+
+    .accord-chevron.open {
+      transform: rotate(180deg);
+    }
+
+    /* ── Timetable ── */
+    .timetable-wrap {
+      overflow-x: auto;
+    }
+
+    .timetable {
+      border-collapse: collapse;
+      width: 100%;
+      min-width: 800px;
+      table-layout: fixed;
+    }
+
+    .timetable th {
+      background: var(--navy2);
+      color: var(--text);
+      padding: 14px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      text-align: center;
+      white-space: nowrap;
+      letter-spacing: 0.05em;
+      border-bottom: 2px solid var(--blue);
+    }
+
+    .timetable th:first-child {
+      width: 80px;
+      border-radius: 8px 0 0 0;
+    }
+
+    .timetable th:last-child {
+      border-radius: 0 8px 0 0;
+    }
+
+    .timetable .slot-label {
+      background: var(--navy2);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--blue);
+      text-align: center;
+      white-space: nowrap;
+      padding: 0 8px;
+      width: 80px;
+      font-family: 'JetBrains Mono', monospace;
+      border-right: 1px solid var(--border);
+    }
+
+    .timetable td {
+      border: 1px solid var(--border);
+      height: 80px;
+      vertical-align: middle;
+      position: relative;
+      transition: all .2s ease;
+      overflow: hidden;
+    }
+
+    .timetable td.empty {
+      background: var(--bg);
+      opacity: 0.4;
+    }
+
+    .timetable td.filled {
+      background: rgba(187, 134, 252, 0.05);
+      border: 1px solid rgba(187, 134, 252, 0.2);
+      cursor: pointer;
+    }
+
+    .timetable td.filled:hover {
+      background: rgba(187, 134, 252, 0.12);
+      transform: scale(1.02);
+      z-index: 10;
+      box-shadow: var(--shadow);
+    }
+
+    .timetable td.conflict {
+      background: rgba(239, 68, 68, 0.1) !important;
+      border: 1px solid var(--red) !important;
+      cursor: pointer;
+    }
+
+    .cell-content {
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      height: 100%;
+      cursor: pointer;
+      align-items: flex-start;
+      justify-content: center;
+    }
+
+    .cell-disc-name {
+      font-size: 11px;
+      font-weight: 600;
+      color: #D7B7FD;
+      line-height: 1.3;
+      max-width: 100%;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+
+    .cell-turma {
+      font-size: 9px;
+      color: var(--text3);
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .cell-add {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      color: var(--border);
+      font-size: 20px;
+      font-weight: 300;
+      cursor: pointer;
+      transition: color .15s;
+    }
+
+    .timetable td:hover .cell-add {
+      color: var(--blue-l);
+    }
+
+    .cell-conflict-badge {
+      font-size: 9px;
+      background: var(--red-l);
+      color: var(--red);
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-weight: 700;
+    }
+
+    /* ── Modal ── */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, .45);
+      z-index: 500;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .modal {
+      background: var(--card);
+      border-radius: 12px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, .25);
+      width: 500px;
+      max-width: 95vw;
+      max-height: 82vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .modal-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .modal-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--blue-l);
+    }
+
+    .modal-slot {
+      font-size: 11px;
+      color: var(--text3);
+      margin-top: 2px;
+    }
+
+    .modal-close {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: none;
+      cursor: pointer;
+      font-size: 16px;
+      color: var(--text3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .modal-close:hover {
+      background: var(--red-l);
+      color: var(--red);
+    }
+
+    .modal-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+    }
+
+    .modal-search {
+      width: 100%;
+      border: 1.5px solid var(--border);
+      border-radius: 7px;
+      padding: 8px 12px;
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      margin-bottom: 10px;
+      color: var(--text);
+      background: var(--card);
+    }
+
+    .modal-search:focus {
+      border-color: var(--blue-l);
+    }
+
+    .modal-empty {
+      text-align: center;
+      color: var(--text3);
+      padding: 24px;
+      font-size: 12px;
+    }
+
+    .modal-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background .12s;
+      border: 1px solid transparent;
+      margin-bottom: 4px;
+    }
+
+    .modal-item:hover {
+      background: rgba(66, 133, 244, .08);
+      border-color: var(--blue-l);
+    }
+
+    .modal-item-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--blue-l);
+    }
+
+    .modal-item-meta {
+      font-size: 11px;
+      color: var(--text3);
+      margin-top: 3px;
+      line-height: 1.6;
+    }
+
+    .modal-item-right {
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+    }
+
+    .btn-sel {
+      background: var(--teal);
+      color: #fff;
+      border: none;
+      border-radius: 5px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .btn-sel:hover {
+      background: var(--teal-l);
+    }
+
+    .btn-remove {
+      background: var(--red-l);
+      color: var(--red);
+      border: none;
+      border-radius: 5px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .btn-remove:hover {
+      background: #FCA5A5;
+    }
+
+    /* ── Stats ── */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px;
+    }
+
+    .stat-card {
+      background: var(--card);
+      border-radius: 9px;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+    }
+
+    .stat-label {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text3);
+      text-transform: uppercase;
+      letter-spacing: .05em;
+    }
+
+    .stat-value {
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--blue-l);
+      margin: 4px 0 2px;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .stat-sub {
+      font-size: 10px;
+      color: var(--text3);
+    }
+
+    /* ── Upload ── */
+    .upload-zone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 40px;
+      text-align: center;
+      cursor: pointer;
+      transition: all .2s;
+      background: var(--bg);
+    }
+
+    .upload-zone:hover,
+    .upload-zone.drag {
+      border-color: var(--blue-l);
+      background: rgba(66, 133, 244, .06);
+    }
+
+    .upload-icon {
+      font-size: 36px;
+      margin-bottom: 10px;
+    }
+
+    .upload-hint {
+      font-size: 12px;
+      color: var(--text3);
+    }
+
+    .upload-input {
+      display: none;
+    }
+
+    .upload-btn {
+      background: var(--blue);
+      color: #000;
+      border: none;
+      border-radius: 7px;
+      padding: 10px 24px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+      margin-top: 14px;
+      transition: background .15s;
+    }
+
+    .upload-btn:hover {
+      background: var(--blue-l);
+    }
+
+    .upload-success {
+      background: var(--green-l);
+      color: var(--green);
+      border-radius: 7px;
+      padding: 12px 16px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    .upload-error {
+      background: var(--red-l);
+      color: var(--red);
+      border-radius: 7px;
+      padding: 12px 16px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    /* ── Misc ── */
+    .btn {
+      border: none;
+      border-radius: 6px;
+      padding: 7px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all .15s;
+    }
+
+    .btn-primary {
+      background: var(--blue);
+      color: #000;
+    }
+
+    .btn-primary:hover {
+      background: var(--blue-l);
+    }
+
+    .btn-ghost {
+      background: none;
+      color: var(--text2);
+      border: 1px solid var(--border);
+    }
+
+    .btn-ghost:hover {
+      background: var(--bg);
+    }
+
+    .filter-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      align-items: center;
+    }
+
+    .filter-input {
+      border: 1.5px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      width: 260px;
+      color: var(--text);
+      background: var(--card);
+    }
+
+    .filter-input:focus {
+      border-color: var(--blue-l);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--navy);
+      color: #fff;
+      border-radius: 8px;
+      padding: 13px 20px;
+      font-size: 13px;
+      font-weight: 500;
+      z-index: 9999;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, .25);
+      animation: slide-in .25s ease;
+      max-width: 380px;
+      line-height: 1.4;
+    }
+
+    .toast-warn {
+      background: #7C2D12;
+    }
+
+    @keyframes slide-in {
+      from {
+        transform: translateY(20px);
+        opacity: 0
+      }
+
+      to {
+        transform: none;
+        opacity: 1
+      }
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 16px 0;
+    }
+
+    .gap-12 {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .selected-panel {
+      background: rgba(66, 133, 244, .06);
+      border: 1px solid #BAE6FD;
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+
+    .selected-panel-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--blue);
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+    }
+
+    .chip-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--card);
+      border: 1.5px solid var(--border);
+      border-radius: 20px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .chip .chip-rm {
+      background: none;
+      border: none;
+      cursor: pointer;
+      color: var(--text3);
+      font-size: 12px;
+      line-height: 1;
+      padding: 0;
+    }
+
+    .chip .chip-rm:hover {
+      color: var(--red);
+    }
+
+    .chip.obrig {
+      border-color: #93C5FD;
+      background: rgba(34, 85, 164, .2);
+    }
+
+    .chip.opta {
+      border-color: #6EE7B7;
+      background: rgba(10, 118, 105, .2);
+    }
+
+    .conflict-warn {
+      background: var(--red-l);
+      border: 1px solid #FCA5A5;
+      border-radius: 7px;
+      padding: 10px 14px;
+      font-size: 13px;
+      color: var(--red);
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+
+    .level-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: var(--text3);
+    }
+
+    /* ── Mobile Timetable (Day View) ── */
+    .tt-mobile {
+      display: none;
+    }
+
+    .tt-mobile-tabs {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .tt-mobile-tab {
+      flex: 1;
+      min-width: 52px;
+      padding: 9px 4px;
+      border-radius: 7px;
+      border: 1.5px solid var(--border);
+      background: var(--card);
+      color: var(--text2);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all .15s;
+      text-align: center;
+    }
+
+    .tt-mobile-tab.active {
+      background: var(--blue);
+      color: #000;
+      border-color: var(--blue);
+    }
+
+    .tt-mobile-slot {
+      padding: 12px 16px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+      cursor: pointer;
+      transition: all .15s;
+    }
+
+    .tt-mobile-slot.empty {
+      background: var(--bg);
+    }
+
+    .tt-mobile-slot.filled {
+      background: rgba(187, 134, 252, 0.1);
+    }
+
+    .tt-mobile-slot.conflict {
+      background: var(--red-l);
+    }
+
+    .tt-mobile-slot:hover {
+      border-color: var(--blue-l);
+    }
+
+    .tt-mobile-time {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text3);
+      font-family: 'JetBrains Mono', monospace;
+      margin-bottom: 4px;
+    }
+
+    .tt-mobile-disc {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--blue-l);
+    }
+
+    .tt-mobile-empty {
+      font-size: 12px;
+      color: var(--text3);
+    }
+
+    /* ── Mobile Menu ── */
+    .mobile-menu-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border: 1.5px solid var(--border);
+      border-radius: 7px;
+      background: none;
+      color: var(--text2);
+      cursor: pointer;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+
+    .mobile-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, .5);
+      z-index: 150;
+    }
+
+    .mobile-overlay.active {
+      display: block;
+    }
+
+    /* ── Responsive ── */
+    @media (max-width: 768px) {
+      .sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        height: 100vh;
+        transform: translateX(-100%);
+        z-index: 200;
+      }
+
+      .sidebar.mobile-open {
+        transform: translateX(0);
+        box-shadow: 4px 0 20px rgba(0, 0, 0, .3);
+      }
+
+      .main {
+        width: 100%;
+      }
+
+      .topbar {
+        padding: 0 14px;
+      }
+
+      .content {
+        padding: 14px;
+      }
+
+      .timetable-wrap {
+        display: none;
+      }
+
+      .tt-mobile {
+        display: block;
+      }
+
+      .stats-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .filter-input {
+        width: 100%;
+      }
+
+      .mobile-menu-btn {
+        display: flex !important;
+      }
+    }
+
+    /* ── Scrollbar ── */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #C8D3E2;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useCallback, useRef } = React;
+
+    // ── Constants ─────────────────────────────────────────────────────────────────
+    const DAYS = ['SEG', 'TER', 'QUA', 'QUI', 'SEX'];
+    const SLOTS = [8, 10, 12, 14, 16];
+    const DAY_LABELS = { SEG: 'Segunda', TER: 'Terça', QUA: 'Quarta', QUI: 'Quinta', SEX: 'Sexta' };
+    const SLOT_LABELS = { '08': '08:00–10:00', '10': '10:00–12:00', '12': '12:00–14:00', '14': '14:00–16:00', '16': '16:00–18:00' };
+    const NIVEL_ORDER = ['1º', '2º', '3º', '4º', '5º', '6º', '7º', '8º', '9º', '10º', '-'];
+    const NIVEL_LABEL = { '-': 'Optativas' };
+
+    // ── Utilities ─────────────────────────────────────────────────────────────────
+    function slotKey(day, slot) { return `${day}${String(slot).padStart(2, '0')}`; }
+    function turmaLabel(t) { return `${t.Disciplina} (T${t.Turma})`; }
+
+    function checkPrereqs(prereqStr, approvedSet) {
+      if (!prereqStr || !prereqStr.trim()) return true;
+      let s = prereqStr.trim().replace(/G:/g, '');
+      s = s.replace(/[A-Z]{2,4}\d{4}/g, c => approvedSet.has(c) ? 'true' : 'false');
+      s = s.replace(/\bOU\b/g, '||').replace(/\bE\b/g, '&&');
+      try { return new Function(`return (${s})`)(); } catch (e) { return true; }
+    }
+
+
+
+    async function fetchCSV(url) {
+      const response = await fetch(url);
+      const text = await response.text();
+      return new Promise((resolve) => {
+        Papa.parse(text, {
+          header: true,
+          skipEmptyLines: true,
+          complete: (results) => resolve(results.data)
+        });
+      });
+    }
+
+    function parseHorario(horarioStr) {
+      if (!horarioStr || horarioStr === 'A DEFINIR') return [];
+      const slots = [];
+      const parts = horarioStr.split('|').map(p => p.trim());
+      parts.forEach(p => {
+        const match = p.match(/^([A-Z]{3})\s+(\d{2}):\d{2}-(\d{2}):\d{2}$/);
+        if (match) {
+          const [_, day, startH, endH] = match;
+          const h1 = parseInt(startH);
+          const h2 = parseInt(endH);
+          for (let h = h1; h < h2; h += 2) {
+            if (SLOTS.includes(h)) {
+              slots.push(`${day}${String(h).padStart(2, '0')}`);
+            }
+          }
+        }
+      });
+      return slots;
+    }
+
+    function exportToIcal(selectedLabels, turmas) {
+      const SEMESTER_START = "20260420"; // 20/04/2026
+      const SEMESTER_END = "20260829"; // 29/08/2026
+      const DAY_MAP = { SEG: 'MO', TER: 'TU', QUA: 'WE', QUI: 'TH', SEX: 'FR' };
+      let ics = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//UFCA//Academic Planner//PT',
+        'CALSCALE:GREGORIAN',
+        'METHOD:PUBLISH'
+      ];
+      selectedLabels.forEach(lbl => {
+        const t = turmas.find(curr => `${curr.Disciplina} (T${curr.Turma})` === lbl);
+        if (!t) return;
+        const parts = t.Horarios.split('|').map(s => s.trim());
+        parts.forEach(part => {
+          const match = part.match(/^([A-Z]{3})\s+(\d{2}):(\d{2})-(\d{2}):(\d{2})$/);
+          if (!match) return;
+          const [_, day, h1, m1, h2, m2] = match;
+          const byDay = DAY_MAP[day];
+          ics.push('BEGIN:VEVENT');
+          ics.push(`SUMMARY:${t.Disciplina} (T${t.Turma})`);
+          ics.push(`LOCATION:${t.Local || 'A definir'}`);
+          ics.push(`DESCRIPTION:Código: ${t.Codigo}\\nDocente: ${t.Docentes || 'Não informado'}`);
+          ics.push(`DTSTART;TZID=America/Fortaleza:${SEMESTER_START}T${h1}${m1}00`);
+          ics.push(`DTEND;TZID=America/Fortaleza:${SEMESTER_START}T${h2}${m2}00`);
+          ics.push(`RRULE:FREQ=WEEKLY;BYDAY=${byDay};UNTIL=${SEMESTER_END}T235959Z`);
+          ics.push('END:VEVENT');
+        });
+      });
+      ics.push('END:VCALENDAR');
+      const blob = new Blob([ics.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', 'horario_ufca_2026_1.ics');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+
+    // ── Toast ─────────────────────────────────────────────────────────────────────
+    function Toast({ msg, type, onDone }) {
+      useEffect(() => {
+        const t = setTimeout(onDone, type === 'warn' ? 4500 : 2600);
+        return () => clearTimeout(t);
+      }, []);
+      return <div className={`toast${type === 'warn' ? ' toast-warn' : ''}`}>{msg}</div>;
+    }
+
+    // ── Sidebar ───────────────────────────────────────────────────────────────────
+    const NAV = [
+      { id: 'inicio', label: 'Início' },
+      { id: 'pagas', label: 'Disciplinas Pagas' },
+      { id: 'horario', label: 'Horário' },
+      { id: 'upload', label: 'Atualizar Turmas' },
+    ];
+
+    function Sidebar({ view, setView, nc, nt, nAprov, mobileOpen, onMobileClose }) {
+      return (
+        <>
+          {mobileOpen && <div className="mobile-overlay active" onClick={onMobileClose} />}
+          <div className={`sidebar${mobileOpen ? ' mobile-open' : ''}`}>
+            <div className="sidebar-logo">
+              <div className="sidebar-logo-title">Planejador UFCA</div>
+              <div className="sidebar-logo-sub">Engenharia Civil</div>
+            </div>
+            <div className="sidebar-section">
+              <div className="sidebar-section-label">Menu</div>
+              {NAV.map(n => (
+                <div key={n.id}
+                  className={`sidebar-item${view === n.id ? ' active' : ''}`}
+                  onClick={() => { setView(n.id); onMobileClose(); }}>
+                  {n.label}
+                </div>
+              ))}
+            </div>
+            <div className="sidebar-bottom">
+              <div className="sidebar-stat">
+                <strong>{nAprov}</strong> de <strong>{nc}</strong> aprovadas<br />
+                <strong>{nt}</strong> turmas em 2026.1
+              </div>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    // ── Início ────────────────────────────────────────────────────────────────────
+    function Inicio({ curriculo, turmas, paid, selectedTurmas }) {
+      const aprov = Object.values(paid).filter(v => v === 'APROVADO').length;
+      const totalCH = useMemo(() =>
+        curriculo.filter(c => paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0),
+        [curriculo, paid]);
+      const remainObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO' && paid[c.Codigo] !== 'APROVADO').length;
+
+      return (
+        <div className="gap-12">
+          <div className="stats-grid">
+            {[
+              { label: 'Aprovadas', value: aprov, sub: `de ${curriculo.length} disciplinas` },
+              { label: 'CH Integralizada', value: totalCH, sub: 'horas / 3168 h total' },
+              { label: 'Na Grade', value: selectedTurmas.length, sub: 'disciplinas selecionadas' },
+              { label: 'Obrig. Restantes', value: remainObrig, sub: 'disciplinas obrigatórias' },
+            ].map(s => (
+              <div className="stat-card" key={s.label}>
+                <div className="stat-label">{s.label}</div>
+                <div className="stat-value">{s.value}</div>
+                <div className="stat-sub">{s.sub}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="card">
+            <div className="card-header"><div className="card-title">Como usar</div></div>
+            <div className="card-body gap-12">
+              {[
+                ['1', 'Disciplinas Pagas', 'Marque APROVADO em tudo que já cursou. O sistema usa isso para verificar pré-requisitos automaticamente. Os itens estão agrupados por semestre — clique no cabeçalho para expandir/recolher.'],
+                ['2', 'Horário', 'Clique em qualquer célula da grade para ver turmas disponíveis filtradas por pré-requisito. O painel de carga horária avalia o total de horas selecionadas.'],
+                ['3', 'Atualizar Turmas', 'Ao iniciar um novo semestre, faça upload do CSV de turmas atualizado para o sistema se adaptar automaticamente.'],
+              ].map(([n, t, d]) => (
+                <div key={n} style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
+                  <div style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--blue)', color: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, flexShrink: 0 }}>{n}</div>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--blue-l)', marginBottom: 2 }}>{t}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text2)', lineHeight: 1.6 }}>{d}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Disciplinas Pagas ─────────────────────────────────────────────────────────
+    function DisciplinasPagas({ curriculo, paid, setPaid, setDirty, setToast }) {
+      const [search, setSearch] = useState('');
+      const [filter, setFilter] = useState('todos');
+      const [openSections, setOpenSections] = useState(() => new Set());
+
+      const aprov = Object.values(paid).filter(v => v === 'APROVADO').length;
+      const totalCH = curriculo.filter(c => paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+
+      function setStatus(codigo, val) {
+        const oldVal = paid[codigo] || '';
+        // Impact warning: removing approval might block other disciplines
+        if (oldVal === 'APROVADO' && val !== 'APROVADO') {
+          const impacted = curriculo.filter(c =>
+            c.Codigo !== codigo && (c.Pre_Requisitos || '').includes(codigo)
+          );
+          if (impacted.length > 0) {
+            const name = curriculo.find(c => c.Codigo === codigo)?.Disciplina || codigo;
+            setToast({
+              msg: `Atenção: ${impacted.length} disciplina${impacted.length !== 1 ? 's' : ''} ${impacted.length !== 1 ? 'têm' : 'tem'} "${name}" como pré-requisito.`,
+              type: 'warn'
+            });
+          }
+        }
+        setPaid(p => ({ ...p, [codigo]: val }));
+        setDirty(true);
+      }
+
+      function toggleSection(nivel) {
+        setOpenSections(prev => {
+          const next = new Set(prev);
+          if (next.has(nivel)) next.delete(nivel); else next.add(nivel);
+          return next;
+        });
+      }
+
+      const grouped = useMemo(() => {
+        const filtered = curriculo.filter(c => {
+          const matchSearch = !search ||
+            c.Disciplina.toLowerCase().includes(search.toLowerCase()) ||
+            c.Codigo.toLowerCase().includes(search.toLowerCase());
+          const status = paid[c.Codigo] || '';
+          if (filter === 'aprovado') return matchSearch && status === 'APROVADO';
+          if (filter === 'pendente') return matchSearch && status !== 'APROVADO';
+          if (filter === 'obrig') return matchSearch && c.Natureza === 'OBRIGATORIO';
+          return matchSearch;
+        });
+        const groups = {};
+        NIVEL_ORDER.forEach(n => { groups[n] = []; });
+        filtered.forEach(c => {
+          const n = c.Nivel || '-';
+          if (!groups[n]) groups[n] = [];
+          groups[n].push(c);
+        });
+        return groups;
+      }, [curriculo, paid, search, filter]);
+
+      return (
+        <div className="gap-12">
+          <div className="stats-grid" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
+            <div className="stat-card"><div className="stat-label">Aprovadas</div><div className="stat-value">{aprov}</div></div>
+            <div className="stat-card"><div className="stat-label">CH Integralizada</div><div className="stat-value">{totalCH}</div><div className="stat-sub">h de 3168</div></div>
+            <div className="stat-card"><div className="stat-label">Progresso</div><div className="stat-value">{Math.round(totalCH / 3168 * 100)}%</div><div className="stat-sub">da carga total</div></div>
+          </div>
+
+          <div className="card">
+            <div className="card-header">
+              <div><div className="card-title">Todas as Disciplinas</div><div className="card-sub">Clique nos botões para registrar o status · Agrupadas por semestre</div></div>
+            </div>
+            <div className="card-body" style={{ paddingBottom: 0 }}>
+              <div className="filter-row">
+                <input id="search-disciplinas" className="filter-input" placeholder="Buscar disciplina ou código..."
+                  value={search} onChange={e => setSearch(e.target.value)} />
+                {[['todos', 'Todos'], ['aprovado', 'Aprovadas'], ['pendente', 'Pendentes'], ['obrig', 'Obrigatórias']].map(([v, l]) => (
+                  <button key={v} id={`filter-${v}`} className={`btn ${filter === v ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setFilter(v)}>{l}</button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              {NIVEL_ORDER.map(nivel => {
+                const rows = grouped[nivel] || [];
+                if (rows.length === 0) return null;
+                const aprovNivel = rows.filter(c => paid[c.Codigo] === 'APROVADO').length;
+                const isOpen = openSections.has(nivel) || !!search;
+                return (
+                  <div key={nivel} className="accord-section">
+                    <div className="accord-header" onClick={() => toggleSection(nivel)}>
+                      <div className="accord-sem-label">{NIVEL_LABEL[nivel] || `${nivel} Semestre`}</div>
+                      <div className="accord-meta">
+                        <span className="accord-progress">{aprovNivel}/{rows.length} aprovadas</span>
+                        <span className={`accord-chevron ${isOpen ? 'open' : ''}`}>▼</span>
+                      </div>
+                    </div>
+                    {isOpen && (
+                      <div style={{ overflowX: 'auto' }}>
+                        <table className="tbl">
+                          <thead>
+                            <tr>
+                              <th style={{ width: 90 }}>Código</th>
+                              <th>Disciplina</th>
+                              <th style={{ width: 90 }}>Tipo</th>
+                              <th style={{ width: 52 }}>CH</th>
+                              <th style={{ width: 230 }}>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rows.map(c => {
+                              const status = paid[c.Codigo] || '';
+                              return (
+                                <tr key={c.Codigo} className={c.Natureza === 'OBRIGATORIO' ? 'obrig' : 'opta'}>
+                                  <td><span style={{ fontFamily: 'JetBrains Mono,monospace', fontSize: 11, color: 'var(--text2)' }}>{c.Codigo}</span></td>
+                                  <td style={{ fontWeight: status === 'APROVADO' ? 600 : 400, color: status === 'APROVADO' ? 'var(--green)' : 'var(--text)' }}>{c.Disciplina}</td>
+                                  <td><span className={`badge ${c.Natureza === 'OBRIGATORIO' ? 'badge-blue' : 'badge-teal'}`}>{c.Natureza === 'OBRIGATORIO' ? 'Obrig.' : 'Optativa'}</span></td>
+                                  <td style={{ textAlign: 'center', fontFamily: 'JetBrains Mono,monospace', fontSize: 12 }}>{c.CH_Total}</td>
+                                  <td>
+                                    <div className="status-toggle-group">
+                                      <button id={`btn-aprov-${c.Codigo}`}
+                                        className={`status-toggle-btn ${status === 'APROVADO' ? 'active-aprovado' : ''}`}
+                                        onClick={() => setStatus(c.Codigo, status === 'APROVADO' ? '' : 'APROVADO')}>
+                                        [OK] Aprovado
+                                      </button>
+                                      <button id={`btn-curs-${c.Codigo}`}
+                                        className={`status-toggle-btn ${status === 'CURSANDO' ? 'active-cursando' : ''}`}
+                                        onClick={() => setStatus(c.Codigo, status === 'CURSANDO' ? '' : 'CURSANDO')}>
+                                        [..] Cursando
+                                      </button>
+                                      <button id={`btn-reprov-${c.Codigo}`}
+                                        className={`status-toggle-btn ${status === 'REPROVADO' ? 'active-reprovado' : ''}`}
+                                        onClick={() => setStatus(c.Codigo, status === 'REPROVADO' ? '' : 'REPROVADO')}>
+                                        [X] Reprovado
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Cell Picker Modal ─────────────────────────────────────────────────────────
+    function CellPickerModal({ day, slot, availableTurmas, selectedLabels, onSelect, onRemove, onClose }) {
+      const [search, setSearch] = useState('');
+      const dayLabel = DAY_LABELS[day];
+      const slotLabel = SLOT_LABELS[String(slot).padStart(2, '0')];
+
+      const filtered = availableTurmas.filter(t =>
+        !search || t.Disciplina.toLowerCase().includes(search.toLowerCase()) ||
+        t.Codigo.toLowerCase().includes(search.toLowerCase())
+      );
+
+      const currentInSlot = selectedLabels.filter(lbl =>
+        availableTurmas.some(t => turmaLabel(t) === lbl)
+      );
+
+      return (
+        <div className="modal-overlay" onClick={e => e.target.className === 'modal-overlay' && onClose()}>
+          <div className="modal">
+            <div className="modal-header">
+              <div>
+                <div className="modal-title">{dayLabel} · {slotLabel}</div>
+                <div className="modal-slot">{filtered.length} disciplina{filtered.length !== 1 ? 's' : ''} disponível{filtered.length !== 1 ? 'is' : ''}</div>
+              </div>
+              <button className="modal-close" onClick={onClose}>&times;</button>
+            </div>
+            <div className="modal-body">
+              {currentInSlot.length > 0 && (
+                <div style={{ marginBottom: 10 }}>
+                  <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--teal)', textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 6 }}>Selecionadas neste horário</div>
+                  {currentInSlot.map(lbl => (
+                    <div key={lbl} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--green-l)', borderRadius: 6, padding: '8px 12px', marginBottom: 4 }}>
+                      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--green)' }}>{lbl}</span>
+                      <button className="btn-remove" onClick={() => onRemove(lbl)}>Remover</button>
+                    </div>
+                  ))}
+                  <div className="divider" />
+                </div>
+              )}
+              <input id="modal-search-input" className="modal-search" placeholder="Buscar disciplina..."
+                value={search} onChange={e => setSearch(e.target.value)} autoFocus />
+              {filtered.length === 0 ? (
+                <div className="modal-empty">Nenhuma disciplina disponível para este horário.<br />Verifique seus pré-requisitos em "Disciplinas Pagas".</div>
+              ) : (
+                filtered.map(t => {
+                  const label = turmaLabel(t);
+                  const isSelected = selectedLabels.includes(label);
+                  return (
+                    <div className="modal-item" key={label}>
+                      <div>
+                        <div className="modal-item-name">{t.Disciplina}</div>
+                        <div className="modal-item-meta">
+                          {t.Codigo} · Turma {t.Turma} · {t.CH}h · {t.Nivel || '-'}<br />
+                          {t.Docentes && <span>Docente: {t.Docentes}</span>}
+                          {t.Local && <span> · Local: {t.Local}</span>}<br />
+                          <span style={{ color: 'var(--text3)' }}>{t.Horarios}</span>
+                        </div>
+                      </div>
+                      <div className="modal-item-right">
+                        <span className={`badge ${t.Natureza === 'OBRIGATORIO' ? 'badge-blue' : 'badge-teal'}`}>
+                          {t.Natureza === 'OBRIGATORIO' ? 'Obrig.' : 'Optativa'}
+                        </span>
+                        {t.isEquivalent && <span className="badge badge-gold" title={`Equivalente a ${t.equivalentOf}`}>Equiv.</span>}
+
+                        {isSelected
+                          ? <button className="btn-remove" onClick={() => onRemove(label)}>Remover</button>
+                          : <button className="btn-sel" onClick={() => onSelect(label)}>Selecionar</button>
+                        }
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Mobile Day-View Timetable ─────────────────────────────────────────────────
+    function TimetableMobile({ cellMap, availableForSlot, turmas, onCellClick }) {
+      const [activeDay, setActiveDay] = useState(DAYS[0]);
+      return (
+        <div className="tt-mobile">
+          <div className="tt-mobile-tabs">
+            {DAYS.map(d => (
+              <button key={d} id={`day-tab-${d}`}
+                className={`tt-mobile-tab ${activeDay === d ? 'active' : ''}`}
+                onClick={() => setActiveDay(d)}>
+                {DAY_LABELS[d].slice(0, 3)}
+              </button>
+            ))}
+          </div>
+          <div>
+            {SLOTS.map(s => {
+              const sk = slotKey(activeDay, s);
+              const labels = cellMap[sk] || [];
+              const avail = availableForSlot(activeDay, s);
+              const cls = labels.length > 1 ? 'conflict' : labels.length > 0 ? 'filled' : 'empty';
+              return (
+                <div key={s} className={`tt-mobile-slot ${cls}`} onClick={() => onCellClick(activeDay, s)}>
+                  <div className="tt-mobile-time">{SLOT_LABELS[String(s).padStart(2, '0')]}</div>
+                  {labels.length > 0
+                    ? labels.map((lbl, i) => {
+                      const t = turmas.find(t => turmaLabel(t) === lbl);
+                      return <div key={i} className="tt-mobile-disc">{t?.Disciplina || lbl}</div>;
+                    })
+                    : <div className="tt-mobile-empty">
+                      {avail.length > 0 ? `${avail.length} disponível${avail.length !== 1 ? 'is' : ''}` : 'Sem aulas disponíveis'}
+                    </div>
+                  }
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    // ── Horário 2026.1 ────────────────────────────────────────────────────────────
+    function Horario2026({ turmas, curriculo, paid, selectedTurmas, setSelectedTurmas, setDirty }) {
+      const [activeCell, setActiveCell] = useState(null);
+
+      const approvedSet = useMemo(() =>
+        new Set(Object.entries(paid).filter(([, v]) => v === 'APROVADO').map(([k]) => k)), [paid]);
+
+      const slotMap = useMemo(() => {
+        const m = {};
+        DAYS.forEach(d => SLOTS.forEach(s => { m[slotKey(d, s)] = []; }));
+        turmas.forEach(t => t.slots.forEach(sk => m[sk]?.push(t)));
+        return m;
+      }, [turmas]);
+
+      const availableSet = useMemo(() =>
+        new Set(turmas.filter(t => {
+          if (paid[t.Codigo] === 'APROVADO') return false;
+          return checkPrereqs(t.Pre_Requisitos, approvedSet);
+        }).map(turmaLabel)),
+        [turmas, paid, approvedSet]);
+
+      function availableForSlot(day, slot) {
+        const sk = slotKey(day, slot);
+        return (slotMap[sk] || []).filter(t => availableSet.has(turmaLabel(t)));
+      }
+
+      const cellMap = useMemo(() => {
+        const m = {};
+        DAYS.forEach(d => SLOTS.forEach(s => { m[slotKey(d, s)] = []; }));
+        selectedTurmas.forEach(lbl => {
+          const t = turmas.find(t => turmaLabel(t) === lbl);
+          if (t) t.slots.forEach(sk => { if (m[sk]) m[sk].push(lbl); });
+        });
+        return m;
+      }, [selectedTurmas, turmas]);
+
+      function handleSelect(label) {
+        setSelectedTurmas(prev => prev.includes(label) ? prev : [...prev, label]);
+        setDirty(true); setActiveCell(null);
+      }
+      function handleRemove(label) {
+        setSelectedTurmas(prev => prev.filter(l => l !== label));
+        setDirty(true);
+      }
+
+      const conflicts = useMemo(() => {
+        const c = new Set();
+        Object.entries(cellMap).forEach(([, lbls]) => { if (lbls.length > 1) lbls.forEach(l => c.add(l)); });
+        return c;
+      }, [cellMap]);
+
+      const totalCH = selectedTurmas.reduce((s, lbl) => {
+        const t = turmas.find(t => turmaLabel(t) === lbl);
+        return s + (t ? (+t.CH || 0) : 0);
+      }, 0);
+
+      function buildTooltip(labels) {
+        return labels.map(lbl => {
+          const t = turmas.find(t => turmaLabel(t) === lbl);
+          if (!t) return lbl;
+          return [t.Disciplina, `Prof: ${t.Docentes || '—'}`, `Local: ${t.Local || '—'}`].join('\n');
+        }).join('\n─────\n');
+      }
+
+      return (
+        <div className="gap-12">
+          {conflicts.size > 0 && (
+            <div className="conflict-warn">Atenção: Conflito de horário detectado: {[...conflicts].join(', ')}</div>
+          )}
+
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <div className="card-title">Grade Horária</div>
+                <div className="card-sub">Clique em uma célula para ver turmas disponíveis filtradas por pré-requisito</div>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                {selectedTurmas.length > 0 && (
+                  <button className="btn btn-ghost" onClick={() => exportToIcal(selectedTurmas, turmas)} style={{padding:'7px 12px'}}>
+                    Exportar Agenda
+                  </button>
+                )}
+                <span className="badge badge-navy">{selectedTurmas.length} selecionadas</span>
+                <span className="badge badge-teal">{totalCH}h total</span>
+              </div>
+            </div>
+            <div className="card-body" style={{ padding: 16 }}>
+              {/* Desktop grid */}
+              <div className="timetable-wrap">
+                <table className="timetable">
+                  <thead>
+                    <tr>
+                      <th>Horário</th>
+                      {DAYS.map(d => <th key={d}>{DAY_LABELS[d]}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {SLOTS.map(s => (
+                      <tr key={s}>
+                        <td className="slot-label">{SLOT_LABELS[String(s).padStart(2, '0')]}</td>
+                        {DAYS.map(d => {
+                          const sk = slotKey(d, s);
+                          const labels = cellMap[sk] || [];
+                          const isEmpty = labels.length === 0;
+                          const isConflict = labels.length > 1;
+                          const avail = availableForSlot(d, s);
+                          return (
+                            <td key={d}
+                              id={`cell-${d}-${s}`}
+                              className={`${isConflict ? 'conflict' : isEmpty ? 'empty' : 'filled'}`}
+                              title={!isEmpty ? buildTooltip(labels) : avail.length > 0 ? `${avail.length} disciplina(s) disponível(is)` : ''}
+                              onClick={() => setActiveCell({ day: d, slot: s })}>
+                              {isEmpty ? (
+                                <div className="cell-add"
+                                  style={{
+                                    opacity: avail.length > 0 ? 1 : .25,
+                                    color: avail.length > 0 ? 'var(--blue-l)' : 'var(--border)'
+                                  }}>
+                                  {avail.length > 0 ? '+' : '–'}
+                                </div>
+                              ) : (
+                                <div className="cell-content">
+                                  {isConflict && <div className="cell-conflict-badge">⚠ CONFLITO</div>}
+                                  {labels.map((lbl, i) => {
+                                    const t = turmas.find(t => turmaLabel(t) === lbl);
+                                    return (
+                                      <div key={i}>
+                                        <div className="cell-disc-name" style={{ marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                          {t?.Disciplina || lbl}
+                                          {t?.isEquivalent && <span className="badge-gold" style={{ fontSize: '8px', padding: '1px 3px', borderRadius: '3px' }} title={`Equivalente a ${t.equivalentOf}`}>EQ</span>}
+                                        </div>
+
+                                        <div className="cell-turma">
+                                          {t?.Local && <span style={{ display: 'block', marginBottom: '2px' }}>Sala: {t.Local}</span>}
+                                          <span style={{ opacity: 0.7 }}>T{t?.Turma}</span>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile day-view */}
+              <TimetableMobile
+                cellMap={cellMap}
+                availableForSlot={availableForSlot}
+                turmas={turmas}
+                onCellClick={(d, s) => setActiveCell({ day: d, slot: s })}
+              />
+            </div>
+          </div>
+
+          {selectedTurmas.length > 0 && (
+            <div className="selected-panel">
+              <div className="selected-panel-title">Disciplinas selecionadas</div>
+              <div className="chip-list">
+                {selectedTurmas.map(lbl => {
+                  const t = turmas.find(t => turmaLabel(t) === lbl);
+                  return (
+                    <div key={lbl} className={`chip ${t?.Natureza === 'OBRIGATORIO' ? 'obrig' : 'opta'}`}>
+                      <span>{lbl}</span>
+                      <button className="chip-rm" onClick={() => handleRemove(lbl)}>&times;</button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {activeCell && (
+            <CellPickerModal
+              day={activeCell.day}
+              slot={activeCell.slot}
+              availableTurmas={availableForSlot(activeCell.day, activeCell.slot)}
+              selectedLabels={selectedTurmas}
+              onSelect={handleSelect}
+              onRemove={lbl => { handleRemove(lbl); }}
+              onClose={() => setActiveCell(null)}
+            />
+          )}
+        </div>
+      );
+    }
+
+    // ── Upload CSV ────────────────────────────────────────────────────────────────
+    function UploadCSV({ onUploaded }) {
+      const [dragging, setDragging] = useState(false);
+      const [file, setFile] = useState(null);
+      const [loading, setLoading] = useState(false);
+      const [result, setResult] = useState(null);
+      const inputRef = useRef();
+
+      function upload(f) {
+        setFile(f); setResult(null); setLoading(true);
+        Papa.parse(f, {
+          header: true,
+          skipEmptyLines: true,
+          complete: function (results) {
+            const data = results.data;
+            if (data.length === 0 || !data[0].hasOwnProperty('Codigo') || !data[0].hasOwnProperty('Dias/Horarios')) {
+              setResult({ ok: false, msg: 'Erro: O CSV não possui as colunas obrigatórias (Codigo, Dias/Horarios).' });
+              setLoading(false);
+              return;
+            }
+            localStorage.setItem('ufca_turmas_customizadas', JSON.stringify(data));
+            setResult({ ok: true, msg: 'Turmas atualizadas localmente no seu navegador!' });
+            onUploaded();
+            setLoading(false);
+          },
+          error: function (err) {
+            setResult({ ok: false, msg: 'Erro ao ler arquivo CSV.' });
+            setLoading(false);
+          }
+        });
+      }
+
+      return (
+        <div className="gap-12" style={{ width: '100%' }}>
+          <div className="card">
+            <div className="card-header"><div className="card-title">Atualizar Turmas</div></div>
+            <div className="card-body gap-12">
+              <div style={{ fontSize: 13, color: 'var(--text2)', lineHeight: 1.7 }}>
+                Faça upload do CSV de turmas para o semestre desejado. Colunas obrigatórias:{' '}
+                <code style={{ background: 'var(--bg)', padding: '1px 5px', borderRadius: 3, fontFamily: 'JetBrains Mono,monospace', fontSize: 11 }}>
+                  Codigo, Disciplina, Turma, Docente(s), CH (h), Dias/Horarios, Local, Matriculas/Cap
+                </code>
+              </div>
+              <div
+                className={`upload-zone${dragging ? ' drag' : ''}`}
+                onDragOver={e => { e.preventDefault(); setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={e => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) upload(f); }}
+                onClick={() => inputRef.current.click()}>
+                <div className="upload-icon">{loading ? '...' : 'CSV'}</div>
+                <div style={{ fontWeight: 600, color: 'var(--blue-l)', marginBottom: 4 }}>
+                  {loading ? 'Processando...' : file ? file.name : 'Arraste ou clique para selecionar'}
+                </div>
+                <div className="upload-hint">Formato: CSV (UTF-8 ou Latin-1)</div>
+                <input ref={inputRef} type="file" accept=".csv" className="upload-input"
+                  onChange={e => { const f = e.target.files[0]; if (f) upload(f); }} />
+                {!loading && <button className="upload-btn">Selecionar CSV</button>}
+              </div>
+              {result && (
+                <div className={result.ok ? 'upload-success' : 'upload-error'}>
+                  {result.msg}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header"><div className="card-title">Formato esperado</div></div>
+            <div className="card-body">
+              <div style={{ overflowX: 'auto' }}>
+                <table className="tbl" style={{ fontSize: 11 }}>
+                  <thead>
+                    <tr>{['Codigo', 'Disciplina', 'Turma', 'Docente(s)', 'CH (h)', 'Dias/Horarios', 'Local', 'Matriculas/Cap'].map(c => <th key={c}>{c}</th>)}</tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td style={{ fontFamily: 'JetBrains Mono,monospace' }}>ECI0002</td>
+                      <td>ALGEBRA LINEAR</td><td>01</td><td>Prof. Nome</td><td>64</td>
+                      <td>QUA 14:00-16:00 | SEX 14:00-16:00</td><td>SALA A01</td><td>0/50</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text3)', lineHeight: 1.7 }}>
+                Horários no formato <strong>DIA HH:MM-HH:MM</strong>, separados por <strong>|</strong><br />
+                Dias válidos: SEG, TER, QUA, QUI, SEX
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── App ───────────────────────────────────────────────────────────────────────
+    const VIEW_TITLES = {
+      inicio: ['Início', 'Bem-vindo ao Planejador Acadêmico UFCA'],
+      pagas: ['Disciplinas Pagas', 'Registre suas aprovações para habilitar a verificação de pré-requisitos'],
+      horario: ['Horário', 'Grade filtrada por pré-requisitos e disponibilidade'],
+      upload: ['Atualizar Turmas', 'Substitua o CSV de turmas ao iniciar cada novo semestre'],
+    };
+
+    function App() {
+      const [view, setView] = useState('inicio');
+      const [curriculo, setCurriculo] = useState([]);
+      const [turmas, setTurmas] = useState([]);
+      const [paid, setPaid] = useState({});
+      const [selectedTurmas, setSelectedTurmas] = useState([]);
+      const [dirty, setDirty] = useState(false);
+      const [saving, setSaving] = useState(false);
+      const [toast, setToast] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+      useEffect(() => {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }, []);
+
+      async function loadAll() {
+        try {
+          // 1. Carregar currículo (sempre do CSV estático)
+          const curr = await fetchCSV('./data/estrutura_curricular.csv');
+          
+          // 2. Carregar turmas (localStorage ou CSV estático)
+          let turmasRaw;
+          const custom = localStorage.getItem('ufca_turmas_customizadas');
+          if (custom) {
+            turmasRaw = JSON.parse(custom);
+          } else {
+            turmasRaw = await fetchCSV('./data/turmas_2026_1.csv');
+          }
+
+          // 3. Processar e enriquecer turmas (Portando lógica do Python + Equivalências)
+          const currMap = {};
+          const equivalentTo = {}; // Mapeia código equivalente -> info da original obrigatória
+          curr.forEach(c => {
+            currMap[c.Codigo] = c;
+            if (c.Natureza === 'OBRIGATORIO' && c.Equivalencias) {
+              const codes = c.Equivalencias.match(/[A-Z]{2,4}\d{4}/g) || [];
+              codes.forEach(code => {
+                if (!equivalentTo[code]) {
+                  equivalentTo[code] = {
+                    originalCodigo: c.Codigo,
+                    originalDisciplina: c.Disciplina,
+                    Natureza: 'OBRIGATORIO',
+                    Nivel: c.Nivel
+                  };
+                }
+              });
+            }
+          });
+
+          const processedTurmas = turmasRaw.map(t => {
+            let info = currMap[t.Codigo];
+            let isEquivalent = false;
+            let equivalentOf = null;
+
+            if (!info || info.Natureza !== 'OBRIGATORIO') {
+              const equivInfo = equivalentTo[t.Codigo];
+              if (equivInfo) {
+                // Se não está no currículo ou está como optativa, mas é equivalente a uma obrigatória
+                info = { ...info, ...equivInfo };
+                isEquivalent = true;
+                equivalentOf = equivInfo.originalDisciplina;
+              }
+            }
+
+            const finalInfo = info || {};
+
+            return {
+              ...t,
+              // Normalizar chaves para o frontend
+              Disciplina: t.Disciplina,
+              Codigo: t.Codigo,
+              Turma: t.Turma,
+              Docentes: t['Docente(s)'] || t.Docentes,
+              CH: t['CH (h)'] || t.CH,
+              Horarios: t['Dias/Horarios'] || t.Horarios,
+              Local: t.Local,
+              // Dados do currículo / equivalência
+              Natureza: finalInfo.Natureza || 'OPTATIVO',
+              Nivel: finalInfo.Nivel || '-',
+              Pre_Requisitos: finalInfo.Pre_Requisitos || '',
+              CH_Total: finalInfo.CH_Total || t['CH (h)'] || t.CH,
+              // Flag de equivalência
+              isEquivalent,
+              equivalentOf,
+              // Gerar slots
+              slots: parseHorario(t['Dias/Horarios'] || t.Horarios)
+            };
+          });
+
+
+          // 4. Carregar estado do localStorage
+          const savedState = localStorage.getItem('ufca_planner_state');
+          const state = savedState ? JSON.parse(savedState) : { paid: {}, selectedTurmas: [] };
+
+          setCurriculo(curr);
+          setTurmas(processedTurmas);
+          setPaid(state.paid || {});
+          setSelectedTurmas(state.selectedTurmas || []);
+        } catch (e) {
+          setToast({ msg: 'Erro ao carregar dados: ' + e.message, type: 'error' });
+          console.error(e);
+        } finally { setLoading(false); }
+      }
+
+      useEffect(() => { loadAll(); }, []);
+
+      async function save() {
+        setSaving(true);
+        try {
+          const stateToSave = { paid, selectedTurmas, plans: {} };
+          localStorage.setItem('ufca_planner_state', JSON.stringify(stateToSave));
+          setDirty(false);
+          setToast({ msg: 'Salvo com sucesso no seu navegador!', type: 'ok' });
+        } catch (e) {
+          setToast({ msg: 'Erro ao salvar: ' + e.message, type: 'error' });
+        } finally { setSaving(false); }
+      }
+
+      const nAprov = Object.values(paid).filter(v => v === 'APROVADO').length;
+      const [viewTitle, viewSub] = VIEW_TITLES[view] || ['', ''];
+
+      if (loading) return (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', flexDirection: 'column', gap: 12, color: 'var(--blue-l)', fontFamily: 'Sora,sans-serif' }}>
+          <div style={{ fontWeight: 600, fontSize: 15 }}>Carregando planejador...</div>
+        </div>
+      );
+
+      return (
+        <>
+          <Sidebar
+            view={view} setView={setView}
+            nc={curriculo.length} nt={turmas.length} nAprov={nAprov}
+            mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)}
+          />
+          <div className="main">
+            <div className="topbar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <button id="mobile-menu-btn" className="mobile-menu-btn" onClick={() => setMobileMenuOpen(o => !o)}>MENU</button>
+                <div>
+                  <div className="topbar-title">{viewTitle}</div>
+                  <div className="topbar-sub">{viewSub}</div>
+                </div>
+              </div>
+              <button id="save-btn" className="topbar-save" onClick={save} disabled={saving}>
+                {saving ? 'Salvando...' : 'Salvar'}
+              </button>
+            </div>
+            <div className="content">
+              {view === 'inicio' && <Inicio curriculo={curriculo} turmas={turmas} paid={paid} selectedTurmas={selectedTurmas} />}
+              {view === 'pagas' && <DisciplinasPagas curriculo={curriculo} paid={paid} setPaid={setPaid} setDirty={setDirty} setToast={setToast} />}
+              {view === 'horario' && <Horario2026 turmas={turmas} curriculo={curriculo} paid={paid} selectedTurmas={selectedTurmas} setSelectedTurmas={setSelectedTurmas} setDirty={setDirty} />}
+              {view === 'upload' && <UploadCSV onUploaded={() => { loadAll(); setToast({ msg: 'Turmas atualizadas!', type: 'ok' }); }} />}
+            </div>
+          </div>
+          {toast && <Toast msg={toast.msg} type={toast.type} onDone={() => setToast(null)} />}
+        </>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+
+</html>
