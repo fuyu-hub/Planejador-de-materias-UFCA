@@ -15,6 +15,8 @@
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script>pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';</script>
   <style>
     /* ── Design Tokens ── */
     :root {
@@ -81,7 +83,11 @@
     }
 
     .sidebar-logo {
-      padding: 20px 16px 14px;
+      height: 64px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 0 20px;
       border-bottom: 1px solid rgba(255, 255, 255, .1);
     }
 
@@ -168,7 +174,7 @@
       background: var(--card);
       border-bottom: 1px solid var(--border);
       padding: 0 24px;
-      height: 54px;
+      height: 64px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1193,6 +1199,26 @@
 
       .mobile-menu-btn {
         display: flex !important;
+        font-size: 22px;
+        line-height: 1;
+        width: 44px;
+        height: 44px;
+      }
+
+      /* Otimização de tabelas no mobile */
+      .tbl th:nth-child(1), .tbl td:nth-child(1), /* Código */
+      .tbl th:nth-child(3), .tbl td:nth-child(3), /* Tipo */
+      .tbl th:nth-child(4), .tbl td:nth-child(4)  /* CH */ {
+        display: none;
+      }
+      
+      .status-toggle-btn {
+        padding: 6px 8px;
+        font-size: 9px;
+      }
+      
+      .tt-mobile-slot {
+        padding: 14px;
       }
     }
 
@@ -1209,6 +1235,11 @@
     ::-webkit-scrollbar-thumb {
       background: #C8D3E2;
       border-radius: 4px;
+    }
+    @media (max-width: 768px) {
+      .tt-desktop-only {
+        display: none !important;
+      }
     }
   </style>
 </head>
@@ -1250,6 +1281,91 @@
           complete: (results) => resolve(results.data)
         });
       });
+    }
+
+    async function fetchPDFText(urlOrFile) {
+      const data = typeof urlOrFile === 'string' 
+        ? await fetch(urlOrFile).then(r => r.arrayBuffer())
+        : await urlOrFile.arrayBuffer();
+      
+      const pdf = await pdfjsLib.getDocument({ data }).promise;
+      let fullText = "";
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const textContent = await page.getTextContent();
+        const pageText = textContent.items.map(item => item.str).join(' ');
+        fullText += pageText + "\n";
+      }
+      return fullText;
+    }
+
+    // Heurística para extrair turmas do PDF do SIGAA (B5 Portrait)
+    function scrapPDFTurmas(text) {
+      const turmas = [];
+      const blocks = text.split(/(?=[A-Z]{2,4}\d{4}\s+-\s+)/); // Divide por código de disciplina
+      
+      blocks.forEach(block => {
+        const headerMatch = block.match(/^([A-Z]{2,4}\d{4})\s+-\s+(.*?)(?=\s+\d{2}\s+|$)/);
+        if (!headerMatch) return;
+        
+        const codigo = headerMatch[1];
+        const disciplina = headerMatch[2].trim();
+        
+        // Encontrar turmas dentro do bloco
+        const turmaParts = block.split(/(?=Turma:\s+\d{2})/);
+        turmaParts.forEach(tp => {
+          const tMatch = tp.match(/Turma:\s+(\d{2})/);
+          if (!tMatch) return;
+          
+          const turma = tMatch[1];
+          const docentes = (tp.match(/Docente\(s\):\s*(.*?)(?=\s+Horário:|$)/s) || ["", ""])[1].trim();
+          const horarios = (tp.match(/Horário:\s*(.*?)(?=\s+Local:|$)/s) || ["", ""])[1].trim();
+          const local = (tp.match(/Local:\s*(.*?)(?=\s+Matrículas|$)/s) || ["", ""])[1].trim();
+          const ch = (tp.match(/CH:\s*(\d+)/) || ["", ""])[1];
+          
+          if (horarios) {
+            turmas.push({
+              Codigo: codigo,
+              Disciplina: disciplina,
+              Turma: turma,
+              Docentes: docentes || 'A definir',
+              Horarios: horarios,
+              Local: local || 'A definir',
+              CH: ch || '64'
+            });
+          }
+        });
+      });
+      return turmas;
+    }
+
+    // Heurística para extrair currículo do PDF (B5 Portrait)
+    function scrapPDFCurriculo(text) {
+      const items = [];
+      // Procura padrões como "1º Semestre", "2º Semestre" etc ou códigos de disciplina
+      const lines = text.split('\n');
+      let currentNivel = "-";
+      
+      lines.forEach(line => {
+        const nivelMatch = line.match(/(\d+)º\s+Semestre/i);
+        if (nivelMatch) currentNivel = nivelMatch[1] + "º";
+        
+        // Match: CODIGO DISCIPLINA CH NATUREZA
+        // Ex: ECI0002 ALGEBRA LINEAR 64 OBRIGATORIO
+        const discMatch = line.match(/([A-Z]{2,4}\d{4})\s+(.*?)\s+(\d{2,3})\s+(OBRIGATORIO|OPTATIVO)/);
+        if (discMatch) {
+          items.push({
+            Codigo: discMatch[1],
+            Disciplina: discMatch[2].trim(),
+            CH_Total: discMatch[3],
+            Natureza: discMatch[4],
+            Nivel: currentNivel,
+            Pre_Requisitos: "", // Difícil extrair de linha única, mas as equivalências costumam estar próximas
+            Equivalencias: ""
+          });
+        }
+      });
+      return items;
     }
 
     function parseHorario(horarioStr) {
@@ -1327,7 +1443,6 @@
       { id: 'inicio', label: 'Início' },
       { id: 'pagas', label: 'Disciplinas Pagas' },
       { id: 'horario', label: 'Horário' },
-      { id: 'upload', label: 'Atualizar Turmas' },
     ];
 
     function Sidebar({ view, setView, nc, nt, nAprov, mobileOpen, onMobileClose }) {
@@ -1343,7 +1458,7 @@
               <div className="sidebar-section-label">Menu</div>
               {NAV.map(n => (
                 <div key={n.id}
-                  className={`sidebar-item${view === n.id ? ' active' : ''}`}
+                  className={`sidebar-item${view === n.id ? ' active' : ''}${n.mobileHidden ? ' tt-desktop-only' : ''}`}
                   onClick={() => { setView(n.id); onMobileClose(); }}>
                   {n.label}
                 </div>
@@ -1361,7 +1476,7 @@
     }
 
     // ── Início ────────────────────────────────────────────────────────────────────
-    function Inicio({ curriculo, turmas, paid, selectedTurmas }) {
+    function Inicio({ curriculo, turmas, paid, selectedTurmas, setView }) {
       const aprov = Object.values(paid).filter(v => v === 'APROVADO').length;
       const totalCH = useMemo(() =>
         curriculo.filter(c => paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0),
@@ -1385,13 +1500,27 @@
             ))}
           </div>
 
+          {/* Quick Nav (Mobile Only) */}
+          <div className="tt-mobile">
+             <div className="stats-grid" style={{ marginTop: '4px' }}>
+                {[
+                  { id: 'pagas', label: 'Disciplinas Pagas', icon: '✓', color: 'var(--blue)' },
+                  { id: 'horario', label: 'Ver Horário', icon: '📅', color: 'var(--teal)' },
+                ].map(n => (
+                  <div key={n.id} className="stat-card" style={{ cursor: 'pointer', borderLeft: `4px solid ${n.color}` }} onClick={() => setView(n.id)}>
+                    <div style={{ fontSize: '20px', marginBottom: '4px' }}>{n.icon}</div>
+                    <div style={{ fontWeight: 700, fontSize: '12px' }}>{n.label}</div>
+                  </div>
+                ))}
+             </div>
+          </div>
+
           <div className="card">
             <div className="card-header"><div className="card-title">Como usar</div></div>
             <div className="card-body gap-12">
               {[
                 ['1', 'Disciplinas Pagas', 'Marque APROVADO em tudo que já cursou. O sistema usa isso para verificar pré-requisitos automaticamente. Os itens estão agrupados por semestre — clique no cabeçalho para expandir/recolher.'],
                 ['2', 'Horário', 'Clique em qualquer célula da grade para ver turmas disponíveis filtradas por pré-requisito. O painel de carga horária avalia o total de horas selecionadas.'],
-                ['3', 'Atualizar Turmas', 'Ao iniciar um novo semestre, faça upload do CSV de turmas atualizado para o sistema se adaptar automaticamente.'],
               ].map(([n, t, d]) => (
                 <div key={n} style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
                   <div style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--blue)', color: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, flexShrink: 0 }}>{n}</div>
@@ -1408,7 +1537,8 @@
     }
 
     // ── Disciplinas Pagas ─────────────────────────────────────────────────────────
-    function DisciplinasPagas({ curriculo, paid, setPaid, setDirty, setToast }) {
+    function DisciplinasPagas({ curriculo, paid, setPaid, setDirty, setToast, onShowPrereqs }) {
+
       const [search, setSearch] = useState('');
       const [filter, setFilter] = useState('todos');
       const [openSections, setOpenSections] = useState(() => new Set());
@@ -1519,7 +1649,21 @@
                               return (
                                 <tr key={c.Codigo} className={c.Natureza === 'OBRIGATORIO' ? 'obrig' : 'opta'}>
                                   <td><span style={{ fontFamily: 'JetBrains Mono,monospace', fontSize: 11, color: 'var(--text2)' }}>{c.Codigo}</span></td>
-                                  <td style={{ fontWeight: status === 'APROVADO' ? 600 : 400, color: status === 'APROVADO' ? 'var(--green)' : 'var(--text)' }}>{c.Disciplina}</td>
+                                    <td 
+                                    style={{ 
+                                      fontWeight: status === 'APROVADO' ? 600 : 400, 
+                                      color: status === 'APROVADO' ? 'var(--green)' : 'var(--text)',
+                                      cursor: 'pointer'
+                                    }}
+                                    title="Clique para ver detalhes e pré-requisitos"
+                                    onClick={() => {
+                                      onShowPrereqs(c);
+                                    }}
+                                  >
+                                    {c.Disciplina}
+                                  </td>
+
+
                                   <td><span className={`badge ${c.Natureza === 'OBRIGATORIO' ? 'badge-blue' : 'badge-teal'}`}>{c.Natureza === 'OBRIGATORIO' ? 'Obrig.' : 'Optativa'}</span></td>
                                   <td style={{ textAlign: 'center', fontFamily: 'JetBrains Mono,monospace', fontSize: 12 }}>{c.CH_Total}</td>
                                   <td>
@@ -1557,8 +1701,76 @@
       );
     }
 
-    // ── Cell Picker Modal ─────────────────────────────────────────────────────────
-    function CellPickerModal({ day, slot, availableTurmas, selectedLabels, onSelect, onRemove, onClose }) {
+    // ── Prerequisites Modal ──────────────────────────────────────────────────────
+    function PrereqModal({ subject, curriculo, onClose }) {
+      if (!subject) return null;
+
+      const resolveName = (code) => {
+        const found = curriculo.find(c => c.Codigo === code);
+        return found ? found.Disciplina : `Código: ${code}`;
+      };
+
+      const parsePrereqs = (str) => {
+        if (!str || !str.trim()) return [];
+        let clean = str.replace(/G:/g, '').trim();
+        
+        // Separa as opções principais (OU)
+        // Heurística simples: divide por OU fora de parênteses
+        const options = clean.split(/\bOU\b/).map(o => o.trim());
+        
+        return options.map(opt => {
+          // Dentro de cada opção, separa os requisitos (E)
+          const requirements = opt.match(/[A-Z]{2,4}\d{4}/g) || [];
+          return requirements.map(code => ({
+            code,
+            name: resolveName(code),
+          }));
+        });
+      };
+
+      const options = parsePrereqs(subject.Pre_Requisitos);
+
+      return (
+        <div className="modal-overlay" onClick={e => e.target.className === 'modal-overlay' && onClose()}>
+          <div className="modal" style={{ width: 420 }}>
+            <div className="modal-header">
+              <div>
+                <div className="modal-title">Pré-requisitos</div>
+                <div className="modal-slot">{subject.Disciplina} ({subject.Codigo})</div>
+              </div>
+              <button className="modal-close" onClick={onClose}>&times;</button>
+            </div>
+            <div className="modal-body" style={{ padding: '20px' }}>
+              {options.length === 0 ? (
+                <div className="modal-empty">Esta disciplina não possui pré-requisitos.</div>
+              ) : (
+                <div className="gap-12">
+                  <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 5 }}>Para cursar esta disciplina, você precisa de:</div>
+                  {options.map((opt, i) => (
+                    <div key={i}>
+                      {i > 0 && <div style={{ textAlign: 'center', margin: '10px 0', fontSize: 10, fontWeight: 700, color: 'var(--amber)' }}>—— OU ——</div>}
+                      <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 8, padding: 12, border: '1px solid var(--border)' }}>
+                        {opt.map((req, j) => (
+                          <div key={req.code} style={{ marginBottom: j === opt.length - 1 ? 0 : 8, display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--blue)' }}></div>
+                            <div>
+                              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--blue-l)' }}>{req.name}</div>
+                              <div className="badge-navy" style={{ fontSize: 9, padding: '1px 5px', borderRadius: 4, display: 'inline-block', marginTop: 2 }}>{req.code}</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    function CellPickerModal({ day, slot, availableTurmas, selectedLabels, onSelect, onRemove, onClose, setToast, onShowPrereqs }) {
+
       const [search, setSearch] = useState('');
       const dayLabel = DAY_LABELS[day];
       const slotLabel = SLOT_LABELS[String(slot).padStart(2, '0')];
@@ -1606,7 +1818,19 @@
                   return (
                     <div className="modal-item" key={label}>
                       <div>
-                        <div className="modal-item-name">{t.Disciplina}</div>
+                        <div className="modal-item-name" 
+                          style={{ cursor: 'pointer' }}
+                          title="Clique para ver pré-requisitos"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onShowPrereqs(t);
+                          }}
+                        >
+                          {t.Disciplina}
+                        </div>
+
+
+
                         <div className="modal-item-meta">
                           {t.Codigo} · Turma {t.Turma} · {t.CH}h · {t.Nivel || '-'}<br />
                           {t.Docentes && <span>Docente: {t.Docentes}</span>}
@@ -1657,14 +1881,23 @@
               const cls = labels.length > 1 ? 'conflict' : labels.length > 0 ? 'filled' : 'empty';
               return (
                 <div key={s} className={`tt-mobile-slot ${cls}`} onClick={() => onCellClick(activeDay, s)}>
-                  <div className="tt-mobile-time">{SLOT_LABELS[String(s).padStart(2, '0')]}</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <div className="tt-mobile-time">{SLOT_LABELS[String(s).padStart(2, '0')]}</div>
+                    {cls === 'filled' && <span className="badge badge-blue" style={{fontSize: '8px'}}>OCUPADO</span>}
+                    {cls === 'conflict' && <span className="badge badge-red" style={{fontSize: '8px'}}>CONFLITO</span>}
+                  </div>
                   {labels.length > 0
                     ? labels.map((lbl, i) => {
                       const t = turmas.find(t => turmaLabel(t) === lbl);
-                      return <div key={i} className="tt-mobile-disc">{t?.Disciplina || lbl}</div>;
+                      return (
+                        <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                          <div className="tt-mobile-disc">{t?.Disciplina || lbl}</div>
+                          <div style={{ fontSize: '10px', color: 'var(--text3)' }}>{t ? `Turma ${t.Turma} · ${t.Local || '—'}` : ''}</div>
+                        </div>
+                      );
                     })
                     : <div className="tt-mobile-empty">
-                      {avail.length > 0 ? `${avail.length} disponível${avail.length !== 1 ? 'is' : ''}` : 'Sem aulas disponíveis'}
+                      {avail.length > 0 ? `+ ${avail.length} turmas disponíveis` : 'Sem aulas neste período'}
                     </div>
                   }
                 </div>
@@ -1676,7 +1909,9 @@
     }
 
     // ── Horário 2026.1 ────────────────────────────────────────────────────────────
-    function Horario2026({ turmas, curriculo, paid, selectedTurmas, setSelectedTurmas, setDirty }) {
+    function Horario2026({ turmas, curriculo, paid, selectedTurmas, setSelectedTurmas, setDirty, setToast, onShowPrereqs }) {
+
+
       const [activeCell, setActiveCell] = useState(null);
 
       const approvedSet = useMemo(() =>
@@ -1861,111 +2096,23 @@
               onSelect={handleSelect}
               onRemove={lbl => { handleRemove(lbl); }}
               onClose={() => setActiveCell(null)}
+              setToast={setToast}
+              onShowPrereqs={onShowPrereqs}
             />
+
+
           )}
         </div>
       );
     }
 
-    // ── Upload CSV ────────────────────────────────────────────────────────────────
-    function UploadCSV({ onUploaded }) {
-      const [dragging, setDragging] = useState(false);
-      const [file, setFile] = useState(null);
-      const [loading, setLoading] = useState(false);
-      const [result, setResult] = useState(null);
-      const inputRef = useRef();
 
-      function upload(f) {
-        setFile(f); setResult(null); setLoading(true);
-        Papa.parse(f, {
-          header: true,
-          skipEmptyLines: true,
-          complete: function (results) {
-            const data = results.data;
-            if (data.length === 0 || !data[0].hasOwnProperty('Codigo') || !data[0].hasOwnProperty('Dias/Horarios')) {
-              setResult({ ok: false, msg: 'Erro: O CSV não possui as colunas obrigatórias (Codigo, Dias/Horarios).' });
-              setLoading(false);
-              return;
-            }
-            localStorage.setItem('ufca_turmas_customizadas', JSON.stringify(data));
-            setResult({ ok: true, msg: 'Turmas atualizadas localmente no seu navegador!' });
-            onUploaded();
-            setLoading(false);
-          },
-          error: function (err) {
-            setResult({ ok: false, msg: 'Erro ao ler arquivo CSV.' });
-            setLoading(false);
-          }
-        });
-      }
-
-      return (
-        <div className="gap-12" style={{ width: '100%' }}>
-          <div className="card">
-            <div className="card-header"><div className="card-title">Atualizar Turmas</div></div>
-            <div className="card-body gap-12">
-              <div style={{ fontSize: 13, color: 'var(--text2)', lineHeight: 1.7 }}>
-                Faça upload do CSV de turmas para o semestre desejado. Colunas obrigatórias:{' '}
-                <code style={{ background: 'var(--bg)', padding: '1px 5px', borderRadius: 3, fontFamily: 'JetBrains Mono,monospace', fontSize: 11 }}>
-                  Codigo, Disciplina, Turma, Docente(s), CH (h), Dias/Horarios, Local, Matriculas/Cap
-                </code>
-              </div>
-              <div
-                className={`upload-zone${dragging ? ' drag' : ''}`}
-                onDragOver={e => { e.preventDefault(); setDragging(true); }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={e => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) upload(f); }}
-                onClick={() => inputRef.current.click()}>
-                <div className="upload-icon">{loading ? '...' : 'CSV'}</div>
-                <div style={{ fontWeight: 600, color: 'var(--blue-l)', marginBottom: 4 }}>
-                  {loading ? 'Processando...' : file ? file.name : 'Arraste ou clique para selecionar'}
-                </div>
-                <div className="upload-hint">Formato: CSV (UTF-8 ou Latin-1)</div>
-                <input ref={inputRef} type="file" accept=".csv" className="upload-input"
-                  onChange={e => { const f = e.target.files[0]; if (f) upload(f); }} />
-                {!loading && <button className="upload-btn">Selecionar CSV</button>}
-              </div>
-              {result && (
-                <div className={result.ok ? 'upload-success' : 'upload-error'}>
-                  {result.msg}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="card-header"><div className="card-title">Formato esperado</div></div>
-            <div className="card-body">
-              <div style={{ overflowX: 'auto' }}>
-                <table className="tbl" style={{ fontSize: 11 }}>
-                  <thead>
-                    <tr>{['Codigo', 'Disciplina', 'Turma', 'Docente(s)', 'CH (h)', 'Dias/Horarios', 'Local', 'Matriculas/Cap'].map(c => <th key={c}>{c}</th>)}</tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td style={{ fontFamily: 'JetBrains Mono,monospace' }}>ECI0002</td>
-                      <td>ALGEBRA LINEAR</td><td>01</td><td>Prof. Nome</td><td>64</td>
-                      <td>QUA 14:00-16:00 | SEX 14:00-16:00</td><td>SALA A01</td><td>0/50</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text3)', lineHeight: 1.7 }}>
-                Horários no formato <strong>DIA HH:MM-HH:MM</strong>, separados por <strong>|</strong><br />
-                Dias válidos: SEG, TER, QUA, QUI, SEX
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
 
     // ── App ───────────────────────────────────────────────────────────────────────
     const VIEW_TITLES = {
       inicio: ['Início', 'Bem-vindo ao Planejador Acadêmico UFCA'],
       pagas: ['Disciplinas Pagas', 'Registre suas aprovações para habilitar a verificação de pré-requisitos'],
       horario: ['Horário', 'Grade filtrada por pré-requisitos e disponibilidade'],
-      upload: ['Atualizar Turmas', 'Substitua o CSV de turmas ao iniciar cada novo semestre'],
     };
 
     function App() {
@@ -1979,6 +2126,21 @@
       const [toast, setToast] = useState(null);
       const [loading, setLoading] = useState(true);
       const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+      const [activePrereq, setActivePrereq] = useState(null);
+
+      useEffect(() => {
+        const handleHash = () => {
+          const h = window.location.hash.replace('#', '') || 'inicio';
+          if (NAV.some(n => n.id === h)) setView(h);
+        };
+        window.addEventListener('hashchange', handleHash);
+        handleHash();
+        return () => window.removeEventListener('hashchange', handleHash);
+      }, []);
+
+      const setViewWithHash = (v) => {
+        window.location.hash = v;
+      };
 
       useEffect(() => {
         document.documentElement.setAttribute('data-theme', 'dark');
@@ -1986,16 +2148,29 @@
 
       async function loadAll() {
         try {
-          // 1. Carregar currículo (sempre do CSV estático)
-          const curr = await fetchCSV('./data/estrutura_curricular.csv');
+          // 1. Carregar currículo (prioriza PDF se disponível, senão CSV)
+          let curr;
+          try {
+            const currText = await fetchPDFText('./data/relatorio_estrutura_curricular.pdf');
+            curr = scrapPDFCurriculo(currText);
+            if (curr.length === 0) throw new Error("PDF vazio");
+          } catch (e) {
+            curr = await fetchCSV('./data/estrutura_curricular.csv');
+          }
           
-          // 2. Carregar turmas (localStorage ou CSV estático)
+          // 2. Carregar turmas (localStorage > PDF > CSV)
           let turmasRaw;
           const custom = localStorage.getItem('ufca_turmas_customizadas');
           if (custom) {
             turmasRaw = JSON.parse(custom);
           } else {
-            turmasRaw = await fetchCSV('./data/turmas_2026_1.csv');
+            try {
+              const turmasText = await fetchPDFText('./data/turmas_2026_1.pdf');
+              turmasRaw = scrapPDFTurmas(turmasText);
+              if (turmasRaw.length === 0) throw new Error("PDF vazio");
+            } catch (e) {
+              turmasRaw = await fetchCSV('./data/turmas_2026_1.csv');
+            }
           }
 
           // 3. Processar e enriquecer turmas (Portando lógica do Python + Equivalências)
@@ -2099,14 +2274,16 @@
       return (
         <>
           <Sidebar
-            view={view} setView={setView}
+            view={view} setView={setViewWithHash}
             nc={curriculo.length} nt={turmas.length} nAprov={nAprov}
             mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)}
           />
           <div className="main">
             <div className="topbar">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <button id="mobile-menu-btn" className="mobile-menu-btn" onClick={() => setMobileMenuOpen(o => !o)}>MENU</button>
+                {view !== 'inicio' ? (
+                  <button className="mobile-menu-btn" onClick={() => setViewWithHash('inicio')} title="Voltar para o Início">←</button>
+                ) : null}
                 <div>
                   <div className="topbar-title">{viewTitle}</div>
                   <div className="topbar-sub">{viewSub}</div>
@@ -2117,13 +2294,21 @@
               </button>
             </div>
             <div className="content">
-              {view === 'inicio' && <Inicio curriculo={curriculo} turmas={turmas} paid={paid} selectedTurmas={selectedTurmas} />}
-              {view === 'pagas' && <DisciplinasPagas curriculo={curriculo} paid={paid} setPaid={setPaid} setDirty={setDirty} setToast={setToast} />}
-              {view === 'horario' && <Horario2026 turmas={turmas} curriculo={curriculo} paid={paid} selectedTurmas={selectedTurmas} setSelectedTurmas={setSelectedTurmas} setDirty={setDirty} />}
+              {view === 'inicio' && <Inicio curriculo={curriculo} turmas={turmas} paid={paid} selectedTurmas={selectedTurmas} setView={setViewWithHash} />}
+              {view === 'pagas' && <DisciplinasPagas curriculo={curriculo} paid={paid} setPaid={setPaid} setDirty={setDirty} setToast={setToast} onShowPrereqs={setActivePrereq} />}
+              {view === 'horario' && <Horario2026 turmas={turmas} curriculo={curriculo} paid={paid} selectedTurmas={selectedTurmas} setSelectedTurmas={setSelectedTurmas} setDirty={setDirty} setToast={setToast} onShowPrereqs={setActivePrereq} />}
+
               {view === 'upload' && <UploadCSV onUploaded={() => { loadAll(); setToast({ msg: 'Turmas atualizadas!', type: 'ok' }); }} />}
             </div>
           </div>
           {toast && <Toast msg={toast.msg} type={toast.type} onDone={() => setToast(null)} />}
+          {activePrereq && (
+            <PrereqModal
+              subject={activePrereq}
+              curriculo={curriculo}
+              onClose={() => setActivePrereq(null)}
+            />
+          )}
         </>
       );
     }

@@ -4,9 +4,14 @@ Aplicação web estática para planejamento de horários e semestres.
 
 ## Instalação e execução
 
-Como este projeto é 100% Client-Side, basta abrir o ficheiro `index.html` usando um servidor local (ex: extensão **Live Server** do VS Code) ou hospedar diretamente no **GitHub Pages** / **Cloudflare Pages**.
+Este é um projeto **100% Client-Side**, o que significa que todos os dados e processamentos ocorrem diretamente no seu navegador. 
 
-Não é necessário instalar Python ou dependências de backend.
+Para utilizar:
+1. Abra o arquivo `index.html` em qualquer navegador.
+2. Registre suas aprovações em "Disciplinas Pagas".
+3. Planeje seu semestre em "Horário".
+
+Os dados de infraestrutura e turmas são carregados automaticamente da pasta `/data` do repositório.
 
 ## Funcionalidades
 
