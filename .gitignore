@@ -4,3 +4,18 @@
 
 # Frontend mock env
 # Removido para o site hospedado conseguir acessar as chaves
+
+# PDFs (dados brutos - não versionar)
+data/*.pdf
+
+# Arquivos temporários e de análise
+data/layout.txt
+data/layout_utf8.txt
+data/tables_dump.txt
+
+# Scripts auxiliares de extração (uso local)
+data/extract_pdf.py
+data/update_database.py
+data/generate_updated_csv.py
+data/check_conflicts.py
+data/validate.py

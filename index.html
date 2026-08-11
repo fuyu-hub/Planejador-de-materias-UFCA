@@ -1331,9 +1331,9 @@
 
     // ── Constants ─────────────────────────────────────────────────────────────────
     const DAYS = ['SEG', 'TER', 'QUA', 'QUI', 'SEX'];
-    const SLOTS = [8, 10, 12, 14, 16];
+    const SLOTS = [8, 10, 12, 14, 16, 18, 20];
     const DAY_LABELS = { SEG: 'Segunda', TER: 'Terça', QUA: 'Quarta', QUI: 'Quinta', SEX: 'Sexta' };
-    const SLOT_LABELS = { '08': '08:00–10:00', '10': '10:00–12:00', '12': '12:00–14:00', '14': '14:00–16:00', '16': '16:00–18:00' };
+    const SLOT_LABELS = { '08': '08:00–10:00', '10': '10:00–12:00', '12': '12:00–14:00', '14': '14:00–16:00', '16': '16:00–18:00', '18': '18:00–20:00', '20': '20:00–22:00' };
     const NIVEL_ORDER = ['1º', '2º', '3º', '4º', '5º', '6º', '7º', '8º', '9º', '10º', '-'];
     const NIVEL_LABEL = { '-': 'Optativas' };
 
@@ -1481,11 +1481,11 @@
 
     function GoogleConfigModal({ onClose, onConfirm }) {
       const [config, setConfig] = useState({
-        semesterStart: '2026-04-22',
-        semesterEnd: '2026-08-31',
+        semesterStart: '2026-08-11',
+        semesterEnd: '2026-12-20',
         includeLocation: true,
         includeTeacher: true,
-        calendarName: 'Aulas UFCA 2026.1',
+        calendarName: 'Aulas UFCA 2026.2',
         reminderMinutes: 30,
         colorId: '9' // Blueberry
       });
@@ -1542,7 +1542,7 @@
 
                 <div className="divider" />
 
-                <div style={{ fontSize: '13px', fontWeight: 600 }}>Período Letivo (2026.1)</div>
+                <div style={{ fontSize: '13px', fontWeight: 600 }}>Período Letivo (2026.2)</div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                   <div>
                     <div style={{ fontSize: '10px', color: 'var(--text3)', marginBottom: '4px' }}>Início (dia/mês/ano)</div>
@@ -1699,8 +1699,8 @@
     }
 
     function exportToIcal(selectedLabels, turmas) {
-      const SEMESTER_START = "20260420"; // 20/04/2026
-      const SEMESTER_END = "20260829"; // 29/08/2026
+      const SEMESTER_START = "20260811"; // 11/08/2026
+      const SEMESTER_END = "20261220"; // 20/12/2026
       const DAY_MAP = { SEG: 'MO', TER: 'TU', QUA: 'WE', QUI: 'TH', SEX: 'FR' };
       let ics = [
         'BEGIN:VCALENDAR',
@@ -1733,7 +1733,7 @@
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', 'horario_ufca_2026_1.ics');
+      link.setAttribute('download', 'horario_ufca_2026_2.ics');
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -1777,7 +1777,7 @@
             <div className="sidebar-bottom">
               <div className="sidebar-stat">
                 <strong>{nAprov}</strong> de <strong>{nc}</strong> aprovadas<br />
-                <strong>{nt}</strong> turmas em 2026.1
+                <strong>{nt}</strong> turmas em 2026.2
               </div>
             </div>
           </div>
