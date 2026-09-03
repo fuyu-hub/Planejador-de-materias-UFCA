@@ -7,6 +7,11 @@
 
 # PDFs (dados brutos - não versionar)
 data/*.pdf
+*.pdf
+
+# Python
+__pycache__/
+*.pyc
 
 # Arquivos temporários e de análise
 data/layout.txt
@@ -17,5 +22,7 @@ data/tables_dump.txt
 data/extract_pdf.py
 data/update_database.py
 data/generate_updated_csv.py
+data/generate_final_2026_2.py
 data/check_conflicts.py
 data/validate.py
+
