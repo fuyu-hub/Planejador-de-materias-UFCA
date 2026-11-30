@@ -1,228 +1,205 @@
-const { useState, useEffect, useMemo, useCallback, useRef } = React;
+const { useState, useEffect, useMemo, useRef } = React;
 
-// ── Constants ─────────────────────────────────────────────────────────────────
+// ── Constantes ────────────────────────────────────────────────────────────────
 const DAYS = ['SEG', 'TER', 'QUA', 'QUI', 'SEX'];
-const SLOTS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
 const DAY_LABELS = { SEG: 'Segunda', TER: 'Terça', QUA: 'Quarta', QUI: 'Quinta', SEX: 'Sexta' };
-
-// Gerar labels de 1h automaticamente
-const SLOT_LABELS = {};
-SLOTS.forEach(s => {
-  const hStr = String(s).padStart(2, '0');
-  const hEnd = String(s + 1).padStart(2, '0');
-  SLOT_LABELS[hStr] = `${hStr}:00–${hEnd}:00`;
-});
-
 const NIVEL_ORDER = ['1º', '2º', '3º', '4º', '5º', '6º', '7º', '8º', '9º', '10º', '-'];
 const NIVEL_LABEL = { '-': 'Optativas' };
+const CH_OPTATIVA_ALVO = 256;
+const STORAGE_KEY = 'ufca_planner_v2';
+const LEGACY_STATE_KEY = 'ufca_planner_state';
+const LEGACY_TURMAS_KEY = 'ufca_turmas_customizadas';
 
-// ── Utilities ─────────────────────────────────────────────────────────────────
-function slotKey(day, slot) { return `${day}${String(slot).padStart(2, '0')}`; }
-function turmaLabel(t) { return `${t.Disciplina} (T${t.Turma})`; }
+// Cores das disciplinas na grade (tons que funcionam sobre o fundo escuro)
+const PALETTE = ['#8AB4F8', '#81C995', '#FDD663', '#F28B82', '#C58AF9', '#78D9EC', '#FCAD70', '#FF8BCB', '#A8DAB5', '#AECBFA'];
 
+// ── Utilitários ───────────────────────────────────────────────────────────────
+const pad2 = n => String(n).padStart(2, '0');
+const slotKey = (day, hour) => `${day}${pad2(hour)}`;
+const hourLabel = h => `${pad2(h)}:00–${pad2(h + 1)}:00`;
+const turmaKey = t => `${t.Codigo}-${t.Turma}`;
+const CODE_RE = /[A-Z]{2,4}\d{4}/g;
+
+function codesIn(str) { return (str || '').match(CODE_RE) || []; }
+
+/** Avalia expressões como "G:(CAR0008 E CAR0009) OU (CAR0008 E CAR0033)". */
 function checkPrereqs(prereqStr, approvedSet) {
   if (!prereqStr || !prereqStr.trim()) return true;
-  let s = prereqStr.trim().replace(/G:/g, '');
-  s = s.replace(/[A-Z]{2,4}\d{4}/g, c => approvedSet.has(c) ? 'true' : 'false');
+  let s = prereqStr.replace(/G:/g, '');
+  s = s.replace(CODE_RE, c => approvedSet.has(c) ? 'true' : 'false');
   s = s.replace(/\bOU\b/g, '||').replace(/\bE\b/g, '&&');
-  try { return new Function(`return (${s})`)(); } catch (e) { return true; }
+  if (!/^[\s()|&a-z]*$/.test(s)) return true; // expressão inesperada: não bloquear
+  try { return !!new Function(`return (${s})`)(); } catch (e) { return true; }
 }
 
-// ── Export to Image ───────────────────────────────────────────────────────────
-async function exportToImage(id, name) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  const canvas = await html2canvas(el, {
-    backgroundColor: '#202124',
-    scale: 2 // Melhor qualidade
-  });
-  const link = document.createElement('a');
-  link.download = `grade_ufca_${name}.png`;
-  link.href = canvas.toDataURL('image/png');
-  link.click();
-}
-
-// ── CSV & PDF Parsing ─────────────────────────────────────────────────────────
-async function fetchCSV(url) {
-  const response = await fetch(url);
-  const text = await response.text();
-  return new Promise((resolve) => {
-    Papa.parse(text, {
-      header: true,
-      skipEmptyLines: true,
-      complete: (results) => resolve(results.data)
-    });
-  });
-}
-
-async function fetchPDFText(urlOrFile) {
-  const data = typeof urlOrFile === 'string'
-    ? await fetch(urlOrFile).then(r => r.arrayBuffer())
-    : await urlOrFile.arrayBuffer();
-
-  const pdf = await pdfjsLib.getDocument({ data }).promise;
-  let fullText = "";
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const textContent = await page.getTextContent();
-    const pageText = textContent.items.map(item => item.str).join(' ');
-    fullText += pageText + "\n";
-  }
-  return fullText;
-}
-
-// Heurística para extrair turmas do PDF do SIGAA (B5 Portrait)
-function scrapPDFTurmas(text) {
-  const turmas = [];
-  const blocks = text.split(/(?=[A-Z]{2,4}\d{4}\s+-\s+)/); // Divide por código de disciplina
-
-  blocks.forEach(block => {
-    const headerMatch = block.match(/^([A-Z]{2,4}\d{4})\s+-\s+(.*?)(?=\s+\d{2}\s+|$)/);
-    if (!headerMatch) return;
-
-    const codigo = headerMatch[1];
-    const disciplina = headerMatch[2].trim();
-
-    // Encontrar turmas dentro do bloco
-    const turmaParts = block.split(/(?=Turma:\s+\d{2})/);
-    turmaParts.forEach(tp => {
-      const tMatch = tp.match(/Turma:\s+(\d{2})/);
-      if (!tMatch) return;
-
-      const turma = tMatch[1];
-      const docentes = (tp.match(/Docente\(s\):\s*(.*?)(?=\s+Horário:|$)/s) || ["", ""])[1].trim();
-      const horarios = (tp.match(/Horário:\s*(.*?)(?=\s+Local:|$)/s) || ["", ""])[1].trim();
-      const local = (tp.match(/Local:\s*(.*?)(?=\s+Matrículas|$)/s) || ["", ""])[1].trim();
-      const ch = (tp.match(/CH:\s*(\d+)/) || ["", ""])[1];
-
-      if (horarios) {
-        turmas.push({
-          Codigo: codigo,
-          Disciplina: disciplina,
-          Turma: turma,
-          Docentes: docentes || 'A definir',
-          Horarios: horarios,
-          Local: local || 'A definir',
-          CH: ch || '64'
-        });
-      }
-    });
-  });
-  return turmas;
-}
-
-// Heurística para extrair currículo do PDF (B5 Portrait)
-function scrapPDFCurriculo(text) {
-  const items = [];
-  // Procura padrões como "1º Semestre", "2º Semestre" etc ou códigos de disciplina
-  const lines = text.split('\n');
-  let currentNivel = "-";
-
-  lines.forEach(line => {
-    const nivelMatch = line.match(/(\d+)º\s+Semestre/i);
-    if (nivelMatch) currentNivel = nivelMatch[1] + "º";
-
-    // Match: CODIGO DISCIPLINA CH NATUREZA
-    // Ex: ECI0002 ALGEBRA LINEAR 64 OBRIGATORIO
-    const discMatch = line.match(/([A-Z]{2,4}\d{4})\s+(.*?)\s+(\d{2,3})\s+(OBRIGATORIO|OPTATIVO)/);
-    if (discMatch) {
-      items.push({
-        Codigo: discMatch[1],
-        Disciplina: discMatch[2].trim(),
-        CH_Total: discMatch[3],
-        Natureza: discMatch[4],
-        Nivel: currentNivel,
-        Pre_Requisitos: "", // Difícil extrair de linha única, mas as equivalências costumam estar próximas
-        Equivalencias: ""
-      });
-    }
-  });
-  return items;
-}
-
-function parseHorario(horarioStr) {
-  if (!horarioStr || horarioStr === 'A DEFINIR') return [];
+/** "SEG 08:00-10:00 | QUA 08:00-10:00" -> ['SEG08','SEG09','QUA08','QUA09'] */
+function parseHorario(str) {
+  if (!str) return [];
   const slots = [];
-  const parts = horarioStr.split('|').map(p => p.trim());
-  parts.forEach(p => {
-    const match = p.match(/^([A-Z]{3})\s+(\d{2}):\d{2}-(\d{2}):\d{2}$/);
-    if (match) {
-      const [_, day, startH, endH] = match;
-      const h1 = parseInt(startH);
-      const h2 = parseInt(endH);
-      for (let h = h1; h < h2; h += 1) {
-        if (h >= SLOTS[0] && h <= SLOTS[SLOTS.length - 1]) {
-          slots.push(`${day}${String(h).padStart(2, '0')}`);
-        }
-      }
-    }
+  str.split('|').forEach(p => {
+    const m = p.trim().match(/^([A-Z]{3})\s+(\d{2}):\d{2}-(\d{2}):\d{2}$/);
+    if (!m) return;
+    for (let h = +m[2]; h < +m[3]; h++) slots.push(slotKey(m[1], h));
   });
   return slots;
 }
 
-// ── iCal Export ───────────────────────────────────────────────────────────────
-function exportToIcal(selectedLabels, turmas) {
-  const SEMESTER_START = "20260811"; // 11/08/2026
-  const SEMESTER_END = "20261220"; // 20/12/2026
-  const DAY_MAP = { SEG: 'MO', TER: 'TU', QUA: 'WE', QUI: 'TH', SEX: 'FR' };
-  let ics = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//UFCA//Academic Planner//PT',
-    'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH'
-  ];
-  selectedLabels.forEach(lbl => {
-    const t = turmas.find(curr => `${curr.Disciplina} (T${curr.Turma})` === lbl);
-    if (!t) return;
-    const parts = t.Horarios.split('|').map(s => s.trim());
-    parts.forEach(part => {
-      const match = part.match(/^([A-Z]{3})\s+(\d{2}):(\d{2})-(\d{2}):(\d{2})$/);
-      if (!match) return;
-      const [_, day, h1, m1, h2, m2] = match;
-      const byDay = DAY_MAP[day];
-      ics.push('BEGIN:VEVENT');
-      ics.push(`SUMMARY:${t.Disciplina} (T${t.Turma})`);
-      ics.push(`LOCATION:${t.Local || 'A definir'}`);
-      ics.push(`DESCRIPTION:Código: ${t.Codigo}\\nDocente: ${t.Docentes || 'Não informado'}`);
-      ics.push(`DTSTART;TZID=America/Fortaleza:${SEMESTER_START}T${h1}${m1}00`);
-      ics.push(`DTEND;TZID=America/Fortaleza:${SEMESTER_START}T${h2}${m2}00`);
-      ics.push(`RRULE:FREQ=WEEKLY;BYDAY=${byDay};UNTIL=${SEMESTER_END}T235959Z`);
-      ics.push('END:VEVENT');
+function normalize(s) { return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+
+function downloadBlob(content, filename, type) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function fetchCSV(url) {
+  const res = await fetch(url, { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`não foi possível ler ${url} (${res.status})`);
+  const text = await res.text();
+  return new Promise(resolve => Papa.parse(text, { header: true, skipEmptyLines: true, complete: r => resolve(r.data) }));
+}
+
+// ── Persistência ──────────────────────────────────────────────────────────────
+function loadState() {
+  try {
+    const v2 = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    if (v2 && v2.version === 2) return v2;
+  } catch (e) { /* estado corrompido: recomeça */ }
+  // Migração do formato antigo (grade única de 2026.2 salva por rótulo)
+  const state = { version: 2, paid: {}, grades: {}, legacyLabels: null, semestre: null };
+  try {
+    const old = JSON.parse(localStorage.getItem(LEGACY_STATE_KEY) || 'null');
+    if (old) {
+      state.paid = old.paid || {};
+      if (old.selectedTurmas && old.selectedTurmas.length) state.legacyLabels = old.selectedTurmas;
+    }
+  } catch (e) { /* ignora */ }
+  return state;
+}
+
+function saveState(state) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+// ── Exportações ───────────────────────────────────────────────────────────────
+async function exportToImage(id, name) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const canvas = await html2canvas(el, { backgroundColor: '#202124', scale: 2 });
+  canvas.toBlob(b => downloadBlob(b, `grade_ufca_${name}.png`));
+}
+
+function icsDate(d) { return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`; }
+
+function exportToIcal(selected, semestre) {
+  const JS_DAY = { SEG: 1, TER: 2, QUA: 3, QUI: 4, SEX: 5 };
+  const BY_DAY = { SEG: 'MO', TER: 'TU', QUA: 'WE', QUI: 'TH', SEX: 'FR' };
+  const inicio = new Date(semestre.inicio + 'T12:00:00');
+  const fim = semestre.fim.replace(/-/g, '');
+  const esc = s => String(s || '').replace(/[\\;,]/g, m => '\\' + m);
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Planejador UFCA//PT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  selected.forEach(t => {
+    (t.Horarios || '').split('|').forEach((part, i) => {
+      const m = part.trim().match(/^([A-Z]{3})\s+(\d{2}):(\d{2})-(\d{2}):(\d{2})$/);
+      if (!m || !(m[1] in JS_DAY)) return;
+      // primeira ocorrência: primeiro dia da semana correto a partir do início do semestre
+      const first = new Date(inicio);
+      first.setDate(first.getDate() + ((JS_DAY[m[1]] - first.getDay() + 7) % 7));
+      const d = icsDate(first);
+      ics.push('BEGIN:VEVENT',
+        `UID:${turmaKey(t)}-${i}-${semestre.id}@planejador-ufca`,
+        `DTSTAMP:${icsDate(new Date())}T000000Z`,
+        `SUMMARY:${esc(t.Disciplina)} (T${t.Turma})`,
+        `LOCATION:${esc(t.Local || 'A definir')}`,
+        `DESCRIPTION:${esc(`Código: ${t.Codigo}`)}\\n${esc(`Docente: ${t.Docentes || 'A definir'}`)}`,
+        `DTSTART;TZID=America/Fortaleza:${d}T${m[2]}${m[3]}00`,
+        `DTEND;TZID=America/Fortaleza:${d}T${m[4]}${m[5]}00`,
+        `RRULE:FREQ=WEEKLY;BYDAY=${BY_DAY[m[1]]};UNTIL=${fim}T235959Z`,
+        'END:VEVENT');
     });
   });
   ics.push('END:VCALENDAR');
-  const blob = new Blob([ics.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.setAttribute('download', 'horario_ufca_2026_2.ics');
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  downloadBlob(ics.join('\r\n'), `horario_ufca_${semestre.id.replace('.', '_')}.ics`, 'text/calendar;charset=utf-8');
 }
 
-// ── Toast ─────────────────────────────────────────────────────────────────────
+// ── Enriquecimento das turmas com dados do currículo ─────────────────────────
+function processTurmas(raw, curriculo) {
+  const currMap = {};
+  const equivalentTo = {};
+  curriculo.forEach(c => {
+    currMap[c.Codigo] = c;
+    codesIn(c.Equivalencias).forEach(code => { if (!equivalentTo[code]) equivalentTo[code] = c; });
+  });
+  return raw.map(t => {
+    const own = currMap[t.Codigo];
+    const orig = !own ? equivalentTo[t.Codigo] : null; // código antigo equivalente a uma disciplina do currículo
+    const info = own || orig || {};
+    return {
+      Codigo: t.Codigo,
+      Disciplina: t.Disciplina,
+      Turma: t.Turma,
+      Docentes: t['Docente(s)'] || t.Docentes || '',
+      CH: +(t['CH (h)'] || t.CH || info.CH_Total || 0),
+      Horarios: t['Dias/Horarios'] || t.Horarios || '',
+      Local: t.Local || '',
+      Situacao: t.Situacao || '',
+      Vagas: (t['Matriculas/Cap'] || '').split('/')[1] || '',
+      Natureza: info.Natureza || 'OPTATIVO',
+      Nivel: info.Nivel || '-',
+      Pre_Requisitos: info.Pre_Requisitos || '',
+      Co_Requisitos: info.Co_Requisitos || '',
+      originalCodigo: orig ? orig.Codigo : null,
+      originalDisciplina: orig ? orig.Disciplina : null,
+      slots: parseHorario(t['Dias/Horarios'] || t.Horarios),
+    };
+  });
+}
+
+// ── Componentes pequenos ──────────────────────────────────────────────────────
 function Toast({ msg, type, onDone }) {
   useEffect(() => {
     const t = setTimeout(onDone, type === 'warn' ? 4500 : 2600);
     return () => clearTimeout(t);
-  }, []);
-  return <div className={`toast${type === 'warn' ? ' toast-warn' : ''}`}>{msg}</div>;
+  }, [msg]);
+  return <div className={`toast${type === 'warn' ? ' toast-warn' : ''}`} role="status">{msg}</div>;
 }
+
+function ProgressBar({ value, max, color }) {
+  const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
+  return (
+    <div className="progress"><div className="progress-fill" style={{ width: `${pct}%`, background: color }} /></div>
+  );
+}
+
+function NaturezaBadge({ t }) {
+  if (t.originalCodigo) return <span className="badge badge-gold" title={`Equivalente a ${t.originalDisciplina} (${t.originalCodigo})`}>Equiv.</span>;
+  return <span className={`badge ${t.Natureza === 'OBRIGATORIO' ? 'badge-blue' : 'badge-teal'}`}>{t.Natureza === 'OBRIGATORIO' ? 'Obrig.' : 'Optativa'}</span>;
+}
+
+const STATUS_INFO = {
+  ok: { label: 'Disponível', cls: 'badge-green' },
+  selecionada: { label: 'Na grade', cls: 'badge-blue' },
+  conflito: { label: 'Conflito', cls: 'badge-red' },
+  bloqueada: { label: 'Falta pré-req.', cls: 'badge-amber' },
+  aprovada: { label: 'Já aprovada', cls: 'badge-gray' },
+};
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 const NAV = [
-  { id: 'inicio', label: 'Início' },
-  { id: 'pagas', label: 'Disciplinas Pagas' },
-  { id: 'horario', label: 'Horário' },
+  { id: 'inicio', label: 'Início', icon: 'home' },
+  { id: 'pagas', label: 'Disciplinas Pagas', icon: 'task_alt' },
+  { id: 'ofertas', label: 'Turmas Ofertadas', icon: 'list_alt' },
+  { id: 'horario', label: 'Minha Grade', icon: 'calendar_month' },
 ];
 
-function Sidebar({ view, setView, nc, nt, nAprov, mobileOpen, onMobileClose }) {
+function Sidebar({ view, setView, nc, nt, nAprov, semestre, mobileOpen, onMobileClose }) {
   return (
     <>
       {mobileOpen && <div className="mobile-overlay active" onClick={onMobileClose} />}
-      <div className={`sidebar${mobileOpen ? ' mobile-open' : ''}`}>
+      <nav className={`sidebar${mobileOpen ? ' mobile-open' : ''}`}>
         <div className="sidebar-logo">
           <div className="sidebar-logo-title">Planejador UFCA</div>
           <div className="sidebar-logo-sub">Engenharia Civil</div>
@@ -230,40 +207,53 @@ function Sidebar({ view, setView, nc, nt, nAprov, mobileOpen, onMobileClose }) {
         <div className="sidebar-section">
           <div className="sidebar-section-label">Menu</div>
           {NAV.map(n => (
-            <div key={n.id}
-              className={`sidebar-item${view === n.id ? ' active' : ''}${n.mobileHidden ? ' tt-desktop-only' : ''}`}
-              onClick={() => { setView(n.id); onMobileClose(); }}>
+            <a key={n.id} href={`#${n.id}`}
+              className={`sidebar-item${view === n.id ? ' active' : ''}`}
+              onClick={onMobileClose}>
+              <span className="material-icons sidebar-icon">{n.icon}</span>
               {n.label}
-            </div>
+            </a>
           ))}
         </div>
         <div className="sidebar-bottom">
           <div className="sidebar-stat">
             <strong>{nAprov}</strong> de <strong>{nc}</strong> aprovadas<br />
-            <strong>{nt}</strong> turmas em 2026.2
+            <strong>{nt}</strong> turmas em {semestre}
           </div>
         </div>
-      </div>
+      </nav>
     </>
   );
 }
 
 // ── Início ────────────────────────────────────────────────────────────────────
-function Inicio({ curriculo, turmas, paid, selectedTurmas, setView }) {
-  const aprov = Object.values(paid).filter(v => v === 'APROVADO').length;
-  const totalCHObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
-  const currentCHObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO' && paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
-  const currentCHOpta = curriculo.filter(c => c.Natureza !== 'OBRIGATORIO' && paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
-  const targetCHOpta = 256;
+function Inicio({ curriculo, paid, turmas, statusOf, selected, semestre, onToggle, onShowInfo, onExport, onImport }) {
+  const fileRef = useRef(null);
+  const aprov = curriculo.filter(c => paid[c.Codigo] === 'APROVADO').length;
+  const obrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO');
+  const totalObrig = obrig.reduce((s, c) => s + (+c.CH_Total || 0), 0);
+  const chObrig = obrig.filter(c => paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+  const chOpta = curriculo.filter(c => c.Natureza !== 'OBRIGATORIO' && paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
+  const chGrade = selected.reduce((s, t) => s + t.CH, 0);
+
+  // Sugestões: uma turma por disciplina disponível, obrigatórias de níveis mais baixos primeiro
+  const sugestoes = useMemo(() => {
+    const seen = new Set();
+    return turmas
+      .filter(t => ['ok', 'conflito'].includes(statusOf(t).status) && !seen.has(t.Codigo) && seen.add(t.Codigo))
+      .sort((a, b) => (a.Natureza === 'OBRIGATORIO' ? 0 : 1) - (b.Natureza === 'OBRIGATORIO' ? 0 : 1)
+        || NIVEL_ORDER.indexOf(a.Nivel) - NIVEL_ORDER.indexOf(b.Nivel))
+      .slice(0, 8);
+  }, [turmas, statusOf]);
 
   return (
     <div className="gap-12">
       <div className="stats-grid">
         {[
           { label: 'Aprovadas', value: aprov, sub: `de ${curriculo.length} disciplinas` },
-          { label: 'CH Obrigatória', value: `${currentCHObrig}h`, sub: `de ${totalCHObrig}h total` },
-          { label: 'CH Optativa', value: `${currentCHOpta}h`, sub: `alvo: ${targetCHOpta}h` },
-          { label: 'Na Grade', value: selectedTurmas.length, sub: 'disciplinas selecionadas' },
+          { label: 'CH Obrigatória', value: `${chObrig}h`, sub: `de ${totalObrig}h` },
+          { label: 'CH Optativa', value: `${chOpta}h`, sub: `exigido: ${CH_OPTATIVA_ALVO}h` },
+          { label: `Grade ${semestre.id}`, value: selected.length, sub: `${chGrade}h no semestre` },
         ].map(s => (
           <div className="stat-card" key={s.label}>
             <div className="stat-label">{s.label}</div>
@@ -273,44 +263,60 @@ function Inicio({ curriculo, turmas, paid, selectedTurmas, setView }) {
         ))}
       </div>
 
-      {/* Quick Nav (Mobile Only) */}
-      <div className="tt-mobile">
-        <div className="stats-grid" style={{ marginTop: '4px' }}>
-          {[
-            { id: 'pagas', label: 'Checklist Curricular', icon: 'task_alt', color: '#8AB4F8', sub: 'Marque o que já pagou' },
-            { id: 'horario', label: 'Planejar Horário', icon: 'calendar_month', color: '#81C995', sub: 'Monte sua nova grade' },
-          ].map(n => (
-            <div key={n.id} className="stat-card" style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', padding: '20px' }} onClick={() => setView(n.id)}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
-                <div className="material-icons" style={{ fontSize: '28px', color: n.color }}>{n.icon}</div>
-                <div style={{ fontWeight: 700, fontSize: '15px' }}>{n.label}</div>
-              </div>
-              <div style={{ fontSize: '12px', color: 'var(--text2)' }}>{n.sub}</div>
-            </div>
-          ))}
+      <div className="card">
+        <div className="card-header"><div className="card-title">Progresso no curso</div></div>
+        <div className="card-body gap-12">
+          <div>
+            <div className="progress-row"><span>Obrigatórias</span><span>{totalObrig ? Math.round(chObrig / totalObrig * 100) : 0}% · {chObrig}h / {totalObrig}h</span></div>
+            <ProgressBar value={chObrig} max={totalObrig} color="var(--blue)" />
+          </div>
+          <div>
+            <div className="progress-row"><span>Optativas</span><span>{chOpta}h / {CH_OPTATIVA_ALVO}h</span></div>
+            <ProgressBar value={chOpta} max={CH_OPTATIVA_ALVO} color="var(--teal)" />
+          </div>
         </div>
       </div>
 
-      <div className="card" style={{ background: 'linear-gradient(145deg, var(--card), #323336)' }}>
-        <div className="card-header"><div className="card-title">Resumo do Curso</div></div>
-        <div className="card-body gap-12" style={{ padding: '20px' }}>
-          <div className="gap-12">
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-              <span style={{ fontWeight: 600 }}>Horas Obrigatórias</span>
-              <span style={{ color: 'var(--text2)' }}>{Math.round(currentCHObrig / totalCHObrig * 100)}% concluído</span>
-            </div>
-            <div style={{ height: '8px', background: 'var(--border)', borderRadius: '4px', overflow: 'hidden' }}>
-              <div style={{ width: `${(currentCHObrig / totalCHObrig) * 100}%`, height: '100%', background: 'var(--blue)', transition: 'width .5s' }} />
-            </div>
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <div className="card-title">Você pode cursar em {semestre.id}</div>
+            <div className="card-sub">{aprov === 0 ? 'Marque suas aprovações em "Disciplinas Pagas" para sugestões mais precisas' : 'Disciplinas ofertadas com pré-requisitos atendidos'}</div>
           </div>
-          <div className="gap-12" style={{ marginTop: '4px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-              <span style={{ fontWeight: 600 }}>Horas Optativas</span>
-              <span style={{ color: 'var(--text2)' }}>{currentCHOpta}h / 256h</span>
-            </div>
-            <div style={{ height: '8px', background: 'var(--border)', borderRadius: '4px', overflow: 'hidden' }}>
-              <div style={{ width: `${Math.min((currentCHOpta / 256) * 100, 100)}%`, height: '100%', background: 'var(--teal)', transition: 'width .5s' }} />
-            </div>
+          <a className="btn btn-ghost" href="#ofertas">Ver todas as turmas</a>
+        </div>
+        <div className="card-body">
+          {sugestoes.length === 0
+            ? <div className="empty-note">Nenhuma disciplina nova disponível — confira suas aprovações ou a grade atual.</div>
+            : <div className="suggest-list">
+              {sugestoes.map(t => {
+                const st = statusOf(t);
+                return (
+                  <div key={turmaKey(t)} className="suggest-item">
+                    <div className="suggest-main" onClick={() => onShowInfo(t)} title="Ver pré-requisitos">
+                      <div className="suggest-name">{t.Disciplina}</div>
+                      <div className="suggest-meta">{t.Nivel === '-' ? 'Optativa' : `${t.Nivel} sem.`} · {t.CH}h · {t.Horarios}</div>
+                    </div>
+                    {st.status === 'conflito' && <span className="badge badge-red" title={`Conflita com ${st.conflitos.join(', ')}`}>Conflito</span>}
+                    <button className="btn-sel" onClick={() => onToggle(t)}>Adicionar</button>
+                  </div>
+                );
+              })}
+            </div>}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <div className="card-title">Seus dados</div>
+            <div className="card-sub">Tudo fica salvo automaticamente só neste navegador. Faça um backup para levar para outro dispositivo.</div>
+          </div>
+          <div className="btn-row">
+            <button className="btn btn-ghost" onClick={onExport}><span className="material-icons btn-icon">download</span>Exportar backup</button>
+            <button className="btn btn-ghost" onClick={() => fileRef.current.click()}><span className="material-icons btn-icon">upload</span>Importar backup</button>
+            <input ref={fileRef} type="file" accept="application/json,.json" hidden
+              onChange={e => { if (e.target.files[0]) onImport(e.target.files[0]); e.target.value = ''; }} />
           </div>
         </div>
       </div>
@@ -319,794 +325,753 @@ function Inicio({ curriculo, turmas, paid, selectedTurmas, setView }) {
 }
 
 // ── Disciplinas Pagas ─────────────────────────────────────────────────────────
-function DisciplinasPagas({ curriculo, paid, setPaid, setDirty, setToast, onShowPrereqs }) {
-
+function DisciplinasPagas({ curriculo, paid, setPaid, onShowInfo, ofertadas }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('todos');
   const [openSections, setOpenSections] = useState(() => new Set());
 
-  const aprov = Object.values(paid).filter(v => v === 'APROVADO').length;
-  const totalCHObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
-  const currentCHObrig = curriculo.filter(c => c.Natureza === 'OBRIGATORIO' && paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
-
-  const currentCHOpta = curriculo.filter(c => c.Natureza !== 'OBRIGATORIO' && paid[c.Codigo] === 'APROVADO').reduce((s, c) => s + (+c.CH_Total || 0), 0);
-  const targetCHOpta = 256;
-
-  function toggleSemester(nivel, mark) {
-    const rows = curriculo.filter(c => c.Nivel === nivel);
-    const newPaid = { ...paid };
-    rows.forEach(c => {
-      if (mark) newPaid[c.Codigo] = 'APROVADO';
-      else delete newPaid[c.Codigo];
+  function setMany(codes, mark) {
+    setPaid(prev => {
+      const next = { ...prev };
+      codes.forEach(c => { if (mark) next[c] = 'APROVADO'; else delete next[c]; });
+      return next;
     });
-    setPaid(newPaid);
-    setDirty(true);
   }
 
   function toggleSection(nivel) {
     setOpenSections(prev => {
       const next = new Set(prev);
-      if (next.has(nivel)) next.delete(nivel); else next.add(nivel);
+      next.has(nivel) ? next.delete(nivel) : next.add(nivel);
       return next;
     });
   }
 
   const grouped = useMemo(() => {
-    const filtered = curriculo.filter(c => {
-      const matchSearch = !search ||
-        c.Disciplina.toLowerCase().includes(search.toLowerCase()) ||
-        c.Codigo.toLowerCase().includes(search.toLowerCase());
-      const status = paid[c.Codigo] || '';
-      if (filter === 'aprovado') return matchSearch && status === 'APROVADO';
-      if (filter === 'pendente') return matchSearch && status !== 'APROVADO';
-      if (filter === 'obrig') return matchSearch && c.Natureza === 'OBRIGATORIO';
-      return matchSearch;
-    });
+    const q = normalize(search);
     const groups = {};
-    NIVEL_ORDER.forEach(n => { groups[n] = []; });
-    filtered.forEach(c => {
+    curriculo.forEach(c => {
+      if (q && !normalize(c.Disciplina).includes(q) && !normalize(c.Codigo).includes(q)) return;
+      const aprovado = paid[c.Codigo] === 'APROVADO';
+      if (filter === 'aprovado' && !aprovado) return;
+      if (filter === 'pendente' && aprovado) return;
+      if (filter === 'obrig' && c.Natureza !== 'OBRIGATORIO') return;
       const n = c.Nivel || '-';
-      if (!groups[n]) groups[n] = [];
-      groups[n].push(c);
+      (groups[n] = groups[n] || []).push(c);
     });
     return groups;
   }, [curriculo, paid, search, filter]);
 
   return (
-    <div className="gap-12">
-      <div className="card" style={{ background: 'linear-gradient(145deg, var(--card), #323336)' }}>
-        <div className="card-header"><div className="card-title">Situação da Carga Horária</div></div>
-        <div className="card-body gap-12" style={{ padding: '20px' }}>
-          <div className="gap-12">
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-              <span style={{ fontWeight: 600 }}>Obrigatórias ({totalCHObrig}h no currículo)</span>
-              <span style={{ color: 'var(--text2)' }}>{currentCHObrig}h integralizadas</span>
-            </div>
-            <div style={{ height: '8px', background: 'var(--border)', borderRadius: '4px', overflow: 'hidden' }}>
-              <div style={{ width: `${(currentCHObrig / totalCHObrig) * 100}%`, height: '100%', background: 'var(--blue)', transition: 'width .5s' }} />
-            </div>
-          </div>
-          <div className="gap-12" style={{ marginTop: '8px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-              <span style={{ fontWeight: 600 }}>Optativas (Exigido: 256h)</span>
-              <span style={{ color: 'var(--text2)' }}>{currentCHOpta}h / 256h</span>
-            </div>
-            <div style={{ height: '8px', background: 'var(--border)', borderRadius: '4px', overflow: 'hidden' }}>
-              <div style={{ width: `${Math.min((currentCHOpta / 256) * 100, 100)}%`, height: '100%', background: 'var(--teal)', transition: 'width .5s' }} />
-            </div>
-            {currentCHOpta >= 256 && <div style={{ fontSize: '10px', color: 'var(--green)', fontWeight: 600 }}>✓ Carga horária optativa concluída!</div>}
-          </div>
+    <div className="card">
+      <div className="card-header">
+        <div><div className="card-title">Todas as disciplinas</div><div className="card-sub">Clique no status para marcar · clique no nome para ver pré-requisitos</div></div>
+      </div>
+      <div className="card-body" style={{ paddingBottom: 0 }}>
+        <div className="filter-row">
+          <input className="filter-input" placeholder="Buscar disciplina ou código..." value={search} onChange={e => setSearch(e.target.value)} />
+          {[['todos', 'Todas'], ['aprovado', 'Aprovadas'], ['pendente', 'Pendentes'], ['obrig', 'Obrigatórias']].map(([v, l]) => (
+            <button key={v} className={`btn ${filter === v ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setFilter(v)}>{l}</button>
+          ))}
         </div>
       </div>
-
-      <div className="card">
-        <div className="card-header">
-          <div><div className="card-title">Todas as Disciplinas</div><div className="card-sub">Clique nos botões para registrar o status · Agrupadas por semestre</div></div>
-        </div>
-        <div className="card-body" style={{ paddingBottom: 0 }}>
-          <div className="filter-row">
-            <input id="search-disciplinas" className="filter-input" placeholder="Buscar disciplina ou código..."
-              value={search} onChange={e => setSearch(e.target.value)} />
-            {[['todos', 'Todos'], ['aprovado', 'Aprovadas'], ['pendente', 'Pendentes'], ['obrig', 'Obrigatórias']].map(([v, l]) => (
-              <button key={v} id={`filter-${v}`} className={`btn ${filter === v ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setFilter(v)}>{l}</button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          {NIVEL_ORDER.map(nivel => {
-            const rows = grouped[nivel] || [];
-            if (rows.length === 0) return null;
-            const aprovNivel = rows.filter(c => paid[c.Codigo] === 'APROVADO').length;
-            const isOpen = openSections.has(nivel) || !!search;
-            return (
-              <div key={nivel} className="accord-section">
-                <div className="accord-header" onClick={() => toggleSection(nivel)}>
-                  <div className="accord-sem-label">{NIVEL_LABEL[nivel] || `${nivel} Semestre`}</div>
-                  <div className="accord-meta">
-                    <div style={{ display: 'flex', gap: '8px', marginRight: '12px' }}>
-                      <button className="btn btn-ghost" style={{ padding: '2px 8px', fontSize: '10px' }}
-                        onClick={(e) => { e.stopPropagation(); toggleSemester(nivel, true); }}>
-                        Marcar Tudo
-                      </button>
-                      <button className="btn btn-ghost" style={{ padding: '2px 8px', fontSize: '10px' }}
-                        onClick={(e) => { e.stopPropagation(); toggleSemester(nivel, false); }}>
-                        Limpar
-                      </button>
-                    </div>
-                    <span className="accord-progress">{aprovNivel}/{rows.length} concluídas</span>
-                    <span className={`accord-chevron ${isOpen ? 'open' : ''}`}>▼</span>
-                  </div>
-                </div>
-                {isOpen && (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table className="tbl">
-                      <thead>
-                        <tr>
-                          <th style={{ width: 90 }}>Código</th>
-                          <th>Disciplina</th>
-                          <th style={{ width: 90 }}>Tipo</th>
-                          <th style={{ width: 52 }}>CH</th>
-                          <th style={{ width: 150, textAlign: 'right' }}>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map(c => {
-                          const status = paid[c.Codigo] || '';
-                          return (
-                            <tr key={c.Codigo} className={c.Natureza === 'OBRIGATORIO' ? 'obrig' : 'opta'}>
-                              <td><span style={{ fontFamily: 'JetBrains Mono,monospace', fontSize: 11, color: 'var(--text2)' }}>{c.Codigo}</span></td>
-                              <td
-                                style={{
-                                  fontWeight: status === 'APROVADO' ? 600 : 400,
-                                  color: status === 'APROVADO' ? 'var(--green)' : 'var(--text)',
-                                  cursor: 'pointer'
-                                }}
-                                title="Clique para ver detalhes e pré-requisitos"
-                                onClick={() => {
-                                  onShowPrereqs(c);
-                                }}
-                              >
-                                {c.Disciplina}
-                              </td>
-
-
-                              <td><span className={`badge ${c.Natureza === 'OBRIGATORIO' ? 'badge-blue' : 'badge-teal'}`}>{c.Natureza === 'OBRIGATORIO' ? 'Obrig.' : 'Optativa'}</span></td>
-                              <td style={{ textAlign: 'center', fontFamily: 'JetBrains Mono,monospace', fontSize: 12 }}>{c.CH_Total}</td>
-                              <td style={{ textAlign: 'right' }}>
-                                <button
-                                  className={status === 'APROVADO' ? 'btn-paid-on' : 'btn-paid-off'}
-                                  onClick={() => {
-                                    const newPaid = { ...paid };
-                                    if (status === 'APROVADO') delete newPaid[c.Codigo];
-                                    else newPaid[c.Codigo] = 'APROVADO';
-                                    setPaid(newPaid);
-                                    setDirty(true);
-                                  }}
-                                >
-                                  {status === 'APROVADO' ? 'Concluído' : 'Pendente'}
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+      {NIVEL_ORDER.map(nivel => {
+        const rows = grouped[nivel] || [];
+        if (rows.length === 0) return null;
+        const aprovNivel = rows.filter(c => paid[c.Codigo] === 'APROVADO').length;
+        const isOpen = openSections.has(nivel) || !!search;
+        return (
+          <div key={nivel} className="accord-section">
+            <div className="accord-header" onClick={() => toggleSection(nivel)}>
+              <div className="accord-sem-label">{NIVEL_LABEL[nivel] || `${nivel} Semestre`}</div>
+              <div className="accord-meta">
+                <button className="btn btn-ghost btn-xs" onClick={e => { e.stopPropagation(); setMany(rows.map(c => c.Codigo), true); }}>Marcar tudo</button>
+                <button className="btn btn-ghost btn-xs" onClick={e => { e.stopPropagation(); setMany(rows.map(c => c.Codigo), false); }}>Limpar</button>
+                <span className={`accord-progress${aprovNivel === rows.length ? ' done' : ''}`}>{aprovNivel}/{rows.length}</span>
+                <span className={`accord-chevron ${isOpen ? 'open' : ''}`}>▼</span>
               </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Prerequisites Modal ──────────────────────────────────────────────────────
-function PrereqModal({ subject, curriculo, onClose }) {
-  if (!subject) return null;
-
-  const resolveName = (code) => {
-    const found = curriculo.find(c => c.Codigo === code);
-    return found ? found.Disciplina : `Código: ${code}`;
-  };
-
-  const parsePrereqs = (str) => {
-    if (!str || !str.trim()) return [];
-    let clean = str.replace(/G:/g, '').trim();
-
-    // Separa as opções principais (OU)
-    // Heurística simples: divide por OU fora de parênteses
-    const options = clean.split(/\bOU\b/).map(o => o.trim());
-
-    return options.map(opt => {
-      // Dentro de cada opção, separa os requisitos (E)
-      const requirements = opt.match(/[A-Z]{2,4}\d{4}/g) || [];
-      return requirements.map(code => ({
-        code,
-        name: resolveName(code),
-      }));
-    });
-  };
-
-  const options = parsePrereqs(subject.Pre_Requisitos);
-
-  return (
-    <div className="modal-overlay" onClick={e => e.target.className === 'modal-overlay' && onClose()}>
-      <div className="modal" style={{ width: 420 }}>
-        <div className="modal-header">
-          <div>
-            <div className="modal-title">Pré-requisitos</div>
-            <div className="modal-slot">{subject.Disciplina} ({subject.Codigo})</div>
-          </div>
-          <button className="modal-close" onClick={onClose}>&times;</button>
-        </div>
-        <div className="modal-body" style={{ padding: '20px' }}>
-          {options.length === 0 ? (
-            <div className="modal-empty">Esta disciplina não possui pré-requisitos.</div>
-          ) : (
-            <div className="gap-12">
-              <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 5 }}>Para cursar esta disciplina, você precisa de:</div>
-              {options.map((opt, i) => (
-                <div key={i}>
-                  {i > 0 && <div style={{ textAlign: 'center', margin: '10px 0', fontSize: 10, fontWeight: 700, color: 'var(--amber)' }}>—— OU ——</div>}
-                  <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 8, padding: 12, border: '1px solid var(--border)' }}>
-                    {opt.map((req, j) => (
-                      <div key={req.code} style={{ marginBottom: j === opt.length - 1 ? 0 : 8, display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--blue)' }}></div>
-                        <div>
-                          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--blue-l)' }}>{req.name}</div>
-                          <div className="badge-navy" style={{ fontSize: 9, padding: '1px 5px', borderRadius: 4, display: 'inline-block', marginTop: 2 }}>{req.code}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
             </div>
+            {isOpen && (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="tbl">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 90 }}>Código</th>
+                      <th>Disciplina</th>
+                      <th style={{ width: 90 }}>Tipo</th>
+                      <th style={{ width: 52 }}>CH</th>
+                      <th style={{ width: 130, textAlign: 'right' }}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(c => {
+                      const ok = paid[c.Codigo] === 'APROVADO';
+                      return (
+                        <tr key={c.Codigo} className={c.Natureza === 'OBRIGATORIO' ? 'obrig' : 'opta'}>
+                          <td><span className="mono-sm">{c.Codigo}</span></td>
+                          <td className={`clickable${ok ? ' txt-ok' : ''}`} onClick={() => onShowInfo(c)} title="Ver pré-requisitos">
+                            {c.Disciplina}
+                            {!ok && ofertadas.has(c.Codigo) && <span className="badge badge-navy badge-xs" title="Tem turma no semestre selecionado">ofertada</span>}
+                          </td>
+                          <td><span className={`badge ${c.Natureza === 'OBRIGATORIO' ? 'badge-blue' : 'badge-teal'}`}>{c.Natureza === 'OBRIGATORIO' ? 'Obrig.' : 'Optativa'}</span></td>
+                          <td className="mono-sm" style={{ textAlign: 'center' }}>{c.CH_Total}</td>
+                          <td style={{ textAlign: 'right' }}>
+                            <button className={ok ? 'btn-paid-on' : 'btn-paid-off'} onClick={() => setMany([c.Codigo], !ok)}>
+                              {ok ? 'Concluída' : 'Pendente'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Modal de pré-requisitos ───────────────────────────────────────────────────
+/** "G:(A OU B) E (C)" -> {op:'E', items:[{op:'OU', items:[A,B]}, C]} (folhas são strings) */
+function parseReqExpr(str) {
+  const tokens = (str || '').replace(/G:/g, '').match(/\(|\)|\bOU\b|\bE\b|[A-Z]{2,4}\d{4}/g) || [];
+  if (!tokens.length) return null;
+  let i = 0;
+  const flat = (op, items) => items.length === 1 ? items[0] : { op, items: items.flatMap(x => x && x.op === op ? x.items : [x]) };
+  function atom() {
+    if (tokens[i] === '(') { i++; const n = or(); if (tokens[i] === ')') i++; return n; }
+    return tokens[i++];
+  }
+  function and() { const items = [atom()]; while (tokens[i] === 'E') { i++; items.push(atom()); } return flat('E', items); }
+  function or() { const items = [and()]; while (tokens[i] === 'OU') { i++; items.push(and()); } return flat('OU', items); }
+  try { return or(); } catch (e) { return null; }
+}
+
+function ReqNode({ node, Req }) {
+  if (!node) return null;
+  if (typeof node === 'string') return <Req code={node} />;
+  if (node.op === 'E') return <>{node.items.map((n, i) => <ReqNode key={i} node={n} Req={Req} />)}</>;
+  return (
+    <div className="req-or">
+      <div className="hint">uma entre:</div>
+      {node.items.map((n, i) => <ReqNode key={i} node={n} Req={Req} />)}
+    </div>
+  );
+}
+
+function InfoModal({ subject, curriculo, approvedSet, onClose }) {
+  const byCode = useMemo(() => Object.fromEntries(curriculo.map(c => [c.Codigo, c])), [curriculo]);
+  if (!subject) return null;
+  const info = byCode[subject.Codigo] || byCode[subject.originalCodigo] || subject;
+  const nameOf = code => byCode[code]?.Disciplina || code;
+
+  const tree = parseReqExpr(info.Pre_Requisitos);
+  // Alternativas de topo ("A OU B") viram caixas separadas; o resto é uma caixa só
+  const opts = !tree ? [] : tree.op === 'OU' ? tree.items : [tree];
+  const coreq = codesIn(info.Co_Requisitos);
+  const Req = ({ code }) => {
+    const ok = approvedSet.has(code);
+    return (
+      <div className="req-item">
+        <span className={`material-icons req-icon ${ok ? 'ok' : ''}`}>{ok ? 'check_circle' : 'radio_button_unchecked'}</span>
+        <div>
+          <div className="req-name">{nameOf(code)}</div>
+          <div className="mono-sm">{code}</div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ width: 440 }} role="dialog" aria-modal="true">
+        <div className="modal-header">
+          <div>
+            <div className="modal-title">{subject.Disciplina}</div>
+            <div className="modal-slot">{subject.Codigo}{info.Nivel && info.Nivel !== '-' ? ` · ${info.Nivel} semestre` : ''}{info.CH_Total ? ` · ${info.CH_Total}h` : ''}</div>
+          </div>
+          <button className="modal-close" onClick={onClose} aria-label="Fechar">&times;</button>
+        </div>
+        <div className="modal-body gap-12" style={{ padding: 20 }}>
+          {subject.originalCodigo && (
+            <div className="note">Código antigo equivalente a <strong>{subject.originalDisciplina}</strong> ({subject.originalCodigo}).</div>
           )}
+          <div className="section-label">Pré-requisitos</div>
+          {opts.length === 0 ? <div className="modal-empty" style={{ padding: 8 }}>Nenhum.</div> : opts.map((opt, i) => (
+            <div key={i}>
+              {i > 0 && <div className="or-sep">— ou —</div>}
+              <div className="req-box"><ReqNode node={opt} Req={Req} /></div>
+            </div>
+          ))}
+          {coreq.length > 0 && <>
+            <div className="section-label">Co-requisitos <span className="hint">(cursar junto ou antes)</span></div>
+            <div className="req-box">{coreq.map(code => <Req key={code} code={code} />)}</div>
+          </>}
         </div>
       </div>
     </div>
   );
 }
 
-// ── Cell Picker Modal ─────────────────────────────────────────────────────────
-function CellPickerModal({ day, slot, availableTurmas, selectedLabels, onSelect, onRemove, onClose, setToast, onShowPrereqs }) {
+// ── Linha de turma (usada no modal da célula e na lista de ofertas) ──────────
+function TurmaActions({ t, st, onToggle }) {
+  if (st.status === 'selecionada') return <button className="btn-remove" onClick={() => onToggle(t)}>Remover</button>;
+  if (st.status === 'aprovada') return null;
+  return <button className={st.status === 'bloqueada' ? 'btn-sel btn-sel-muted' : 'btn-sel'} onClick={() => onToggle(t)}
+    title={st.status === 'bloqueada' ? 'Pré-requisitos não atendidos — adicionar mesmo assim' : ''}>Adicionar</button>;
+}
 
+function StatusBadge({ st }) {
+  const info = STATUS_INFO[st.status];
+  const title = st.status === 'conflito' ? `Conflita com: ${st.conflitos.join(', ')}`
+    : st.status === 'bloqueada' ? `Requer: ${st.faltando.join(', ')}` : '';
+  return <span className={`badge ${info.cls}`} title={title}>{info.label}</span>;
+}
+
+// ── Modal da célula da grade ──────────────────────────────────────────────────
+function CellPickerModal({ day, hour, turmasNoSlot, statusOf, onToggle, onClose, onShowInfo }) {
+  const [showAll, setShowAll] = useState(false);
   const [search, setSearch] = useState('');
-  const dayLabel = DAY_LABELS[day];
-  const slotLabel = SLOT_LABELS[String(slot).padStart(2, '0')];
+  const q = normalize(search);
+  const withStatus = turmasNoSlot.map(t => ({ t, st: statusOf(t) }));
+  const hidden = withStatus.filter(x => ['bloqueada', 'aprovada'].includes(x.st.status)).length;
+  const list = withStatus
+    .filter(x => showAll || !['bloqueada', 'aprovada'].includes(x.st.status))
+    .filter(x => !q || normalize(x.t.Disciplina).includes(q) || normalize(x.t.Codigo).includes(q))
+    .sort((a, b) => Object.keys(STATUS_INFO).indexOf(a.st.status) - Object.keys(STATUS_INFO).indexOf(b.st.status));
 
-  const filtered = availableTurmas.filter(t =>
-    !search || t.Disciplina.toLowerCase().includes(search.toLowerCase()) ||
-    t.Codigo.toLowerCase().includes(search.toLowerCase())
-  );
-
-  const currentInSlot = selectedLabels.filter(lbl =>
-    availableTurmas.some(t => turmaLabel(t) === lbl)
-  );
+  useEffect(() => {
+    const onKey = e => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   return (
-    <div className="modal-overlay" onClick={e => e.target.className === 'modal-overlay' && onClose()}>
-      <div className="modal">
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" role="dialog" aria-modal="true">
         <div className="modal-header">
           <div>
-            <div className="modal-title">{dayLabel} · {slotLabel}</div>
-            <div className="modal-slot">{filtered.length} disciplina{filtered.length !== 1 ? 's' : ''} disponível{filtered.length !== 1 ? 'is' : ''}</div>
+            <div className="modal-title">{DAY_LABELS[day]} · {hourLabel(hour)}</div>
+            <div className="modal-slot">{list.length} turma{list.length !== 1 ? 's' : ''}{hidden > 0 && !showAll ? ` · ${hidden} oculta${hidden !== 1 ? 's' : ''} (pré-requisito ou já aprovada)` : ''}</div>
           </div>
-          <button className="modal-close" onClick={onClose}>&times;</button>
+          <button className="modal-close" onClick={onClose} aria-label="Fechar">&times;</button>
         </div>
         <div className="modal-body">
-          {currentInSlot.length > 0 && (
-            <div style={{ marginBottom: 10 }}>
-              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--teal)', textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 6 }}>Selecionadas neste horário</div>
-              {currentInSlot.map(lbl => (
-                <div key={lbl} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--green-l)', borderRadius: 6, padding: '8px 12px', marginBottom: 4 }}>
-                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--green)' }}>{lbl}</span>
-                  <button className="btn-remove" onClick={() => onRemove(lbl)}>Remover</button>
+          <div className="filter-row" style={{ marginBottom: 10 }}>
+            <input className="modal-search" style={{ marginBottom: 0, flex: 1 }} placeholder="Buscar disciplina..." value={search} onChange={e => setSearch(e.target.value)} autoFocus />
+            {hidden > 0 && <label className="check-label"><input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)} /> Mostrar todas</label>}
+          </div>
+          {list.length === 0 ? (
+            <div className="modal-empty">Nenhuma turma disponível neste horário.<br />Confira suas aprovações em "Disciplinas Pagas".</div>
+          ) : list.map(({ t, st }) => (
+            <div className={`modal-item${st.status === 'selecionada' ? ' is-selected' : ''}`} key={turmaKey(t)}>
+              <div style={{ minWidth: 0 }}>
+                <div className="modal-item-name clickable" onClick={() => onShowInfo(t)} title="Ver pré-requisitos">{t.Disciplina}</div>
+                <div className="modal-item-meta">
+                  {t.Codigo} · Turma {t.Turma} · {t.CH}h · {t.Nivel === '-' ? 'Optativa' : `${t.Nivel} sem.`}<br />
+                  {t.Horarios}{t.Docentes && t.Docentes !== 'A DEFINIR' && <> · {t.Docentes}</>}{t.Local && t.Local !== 'A DEFINIR' && <> · {t.Local}</>}
+                  {st.status === 'conflito' && <div className="txt-warn">Conflita com {st.conflitos.join(', ')}</div>}
+                  {st.status === 'bloqueada' && <div className="txt-amber">Requer: {st.faltando.join(', ')}</div>}
                 </div>
-              ))}
-              <div className="divider" />
+              </div>
+              <div className="modal-item-right">
+                <NaturezaBadge t={t} />
+                <StatusBadge st={st} />
+                <TurmaActions t={t} st={st} onToggle={onToggle} />
+              </div>
             </div>
-          )}
-          <input id="modal-search-input" className="modal-search" placeholder="Buscar disciplina..."
-            value={search} onChange={e => setSearch(e.target.value)} autoFocus />
-          {filtered.length === 0 ? (
-            <div className="modal-empty">Nenhuma disciplina disponível para este horário.<br />Verifique seus pré-requisitos em "Disciplinas Pagas".</div>
-          ) : (
-            filtered.map(t => {
-              const label = turmaLabel(t);
-              const isSelected = selectedLabels.includes(label);
-              return (
-                <div className="modal-item" key={label}>
-                  <div>
-                    <div className="modal-item-name"
-                      style={{ cursor: 'pointer' }}
-                      title="Clique para ver pré-requisitos"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onShowPrereqs(t);
-                      }}
-                    >
-                      {t.Disciplina}
-                    </div>
-
-
-
-                    <div className="modal-item-meta">
-                      {t.Codigo} · Turma {t.Turma} · {t.CH}h · {t.Nivel || '-'}<br />
-                      {t.Docentes && <span>Docente: {t.Docentes}</span>}
-                      {t.Local && <span> · Local: {t.Local}</span>}<br />
-                      <span style={{ color: 'var(--text3)' }}>{t.Horarios}</span>
-                    </div>
-                  </div>
-                  <div className="modal-item-right">
-                    <span className={`badge ${t.Natureza === 'OBRIGATORIO' ? 'badge-blue' : 'badge-teal'}`}>
-                      {t.Natureza === 'OBRIGATORIO' ? 'Obrig.' : 'Optativa'}
-                    </span>
-                    {t.isEquivalent && <span className="badge badge-gold" title={`Equivalente a ${t.equivalentOf}`}>Equiv.</span>}
-
-                    {isSelected
-                      ? <button className="btn-remove" onClick={() => onRemove(label)}>Remover</button>
-                      : <button className="btn-sel" onClick={() => onSelect(label)}>Selecionar</button>
-                    }
-                  </div>
-                </div>
-              );
-            })
-          )}
+          ))}
         </div>
       </div>
     </div>
   );
 }
 
-// ── Mobile Day-View Timetable ─────────────────────────────────────────────────
-function TimetableMobile({ cellMap, availableForSlot, turmas, onCellClick }) {
-  const [activeDay, setActiveDay] = useState(DAYS[0]);
+// ── Turmas ofertadas ──────────────────────────────────────────────────────────
+function Ofertas({ turmas, statusOf, onToggle, onShowInfo, semestre }) {
+  const [search, setSearch] = useState('');
+  const [filtro, setFiltro] = useState('disponiveis');
+  const [nivel, setNivel] = useState('');
+  const q = normalize(search);
+
+  const rows = useMemo(() => turmas
+    .map(t => ({ t, st: statusOf(t) }))
+    .filter(({ t, st }) => {
+      if (q && !normalize(t.Disciplina).includes(q) && !normalize(t.Codigo).includes(q)) return false;
+      if (nivel && t.Nivel !== nivel) return false;
+      if (filtro === 'disponiveis') return ['ok', 'selecionada', 'conflito'].includes(st.status);
+      if (filtro === 'grade') return st.status === 'selecionada';
+      return true;
+    })
+    .sort((a, b) => NIVEL_ORDER.indexOf(a.t.Nivel) - NIVEL_ORDER.indexOf(b.t.Nivel)
+      || a.t.Disciplina.localeCompare(b.t.Disciplina) || a.t.Turma.localeCompare(b.t.Turma)),
+    [turmas, statusOf, q, filtro, nivel]);
+
+  const niveis = NIVEL_ORDER.filter(n => turmas.some(t => t.Nivel === n));
+
   return (
-    <div className="tt-mobile">
-      <div className="tt-mobile-tabs">
-        {DAYS.map(d => (
-          <button key={d} id={`day-tab-${d}`}
-            className={`tt-mobile-tab ${activeDay === d ? 'active' : ''}`}
-            onClick={() => setActiveDay(d)}>
-            {DAY_LABELS[d].slice(0, 3)}
-          </button>
-        ))}
+    <div className="card">
+      <div className="card-header">
+        <div>
+          <div className="card-title">Turmas de {semestre.id}</div>
+          <div className="card-sub">{rows.length} de {turmas.length} turmas · clique no nome para ver pré-requisitos</div>
+        </div>
       </div>
-      <div>
-        {SLOTS.map(s => {
-          const sk = slotKey(activeDay, s);
-          const labels = cellMap[sk] || [];
-          const avail = availableForSlot(activeDay, s);
-          const cls = labels.length > 1 ? 'conflict' : labels.length > 0 ? 'filled' : 'empty';
-          return (
-            <div key={s} className={`tt-mobile-slot ${cls}`} onClick={() => onCellClick(activeDay, s)}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                <div className="tt-mobile-time">{SLOT_LABELS[String(s).padStart(2, '0')]}</div>
-                {cls === 'filled' && <span className="badge badge-blue" style={{ fontSize: '8px' }}>OCUPADO</span>}
-                {cls === 'conflict' && <span className="badge badge-red" style={{ fontSize: '8px' }}>CONFLITO</span>}
-              </div>
-              {labels.length > 0
-                ? labels.map((lbl, i) => {
-                  const t = turmas.find(t => turmaLabel(t) === lbl);
-                  return (
-                    <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                      <div className="tt-mobile-disc">{t?.Disciplina || lbl}</div>
-                      <div style={{ fontSize: '10px', color: 'var(--text3)' }}>{t ? `Turma ${t.Turma} · ${t.Local || '—'}` : ''}</div>
-                    </div>
-                  );
-                })
-                : <div className="tt-mobile-empty">
-                  {avail.length > 0 ? `+ ${avail.length} turmas disponíveis` : 'Sem aulas neste período'}
-                </div>
-              }
-            </div>
-          );
-        })}
+      <div className="card-body" style={{ paddingBottom: 0 }}>
+        <div className="filter-row">
+          <input className="filter-input" placeholder="Buscar disciplina ou código..." value={search} onChange={e => setSearch(e.target.value)} />
+          {[['disponiveis', 'Posso cursar'], ['grade', 'Na minha grade'], ['todas', 'Todas']].map(([v, l]) => (
+            <button key={v} className={`btn ${filtro === v ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setFiltro(v)}>{l}</button>
+          ))}
+          <select className="filter-select" value={nivel} onChange={e => setNivel(e.target.value)} aria-label="Filtrar por semestre">
+            <option value="">Todos os semestres</option>
+            {niveis.map(n => <option key={n} value={n}>{NIVEL_LABEL[n] || `${n} semestre`}</option>)}
+          </select>
+        </div>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="tbl tbl-ofertas">
+          <thead>
+            <tr>
+              <th>Disciplina</th>
+              <th style={{ width: 60 }}>Turma</th>
+              <th>Horário</th>
+              <th style={{ width: 60 }}>Vagas</th>
+              <th style={{ width: 120 }}>Situação</th>
+              <th style={{ width: 110, textAlign: 'right' }}></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && <tr><td colSpan="6" className="empty-note" style={{ textAlign: 'center', padding: 24 }}>Nenhuma turma encontrada com esses filtros.</td></tr>}
+            {rows.map(({ t, st }) => (
+              <tr key={turmaKey(t)} className={`${t.Natureza === 'OBRIGATORIO' ? 'obrig' : 'opta'}${st.status === 'aprovada' ? ' row-dim' : ''}`}>
+                <td>
+                  <div className="clickable" style={{ fontWeight: 500 }} onClick={() => onShowInfo(t)}>{t.Disciplina}</div>
+                  <div className="row-meta">
+                    <span className="mono-sm">{t.Codigo}</span> · T{t.Turma} · {t.Nivel === '-' ? 'Optativa' : `${t.Nivel} sem.`} · {t.CH}h <NaturezaBadge t={t} />
+                  </div>
+                  <div className="row-meta only-mobile">{t.Horarios} · <StatusBadge st={st} /></div>
+                  {st.status === 'bloqueada' && <div className="row-meta txt-amber">Requer: {st.faltando.join(', ')}</div>}
+                  {st.status === 'conflito' && <div className="row-meta txt-warn">Conflita com {st.conflitos.join(', ')}</div>}
+                </td>
+                <td className="mono-sm">{t.Turma}</td>
+                <td className="horario-cell">{t.Horarios.split(' | ').map(h => <div key={h}>{h}</div>)}</td>
+                <td className="mono-sm">{t.Vagas}</td>
+                <td><StatusBadge st={st} /></td>
+                <td style={{ textAlign: 'right' }}><TurmaActions t={t} st={st} onToggle={onToggle} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );
 }
 
-// ── Horário 2026.2 ────────────────────────────────────────────────────────────
-function Horario2026({ turmas, curriculo, paid, selectedTurmas, setSelectedTurmas, setDirty, setToast, onShowPrereqs }) {
+// ── Grade horária ─────────────────────────────────────────────────────────────
+function useGradeLayout(turmas, selected) {
+  return useMemo(() => {
+    // Faixa de horas: da primeira à última aula ofertada no semestre (mín. 08–18h)
+    let min = 8, max = 17;
+    turmas.forEach(t => t.slots.forEach(sk => { const h = +sk.slice(3); min = Math.min(min, h); max = Math.max(max, h); }));
+    const hours = []; for (let h = min; h <= max; h++) hours.push(h);
 
+    const cell = {};
+    selected.forEach(t => t.slots.forEach(sk => { (cell[sk] = cell[sk] || []).push(t); }));
+    const sig = sk => (cell[sk] || []).map(turmaKey).join(',');
 
+    // Agrupa horas consecutivas com as mesmas turmas em um único bloco (rowSpan)
+    const blocks = {}; // blocks[day][hour] = { span, turmas } | 'skip'
+    DAYS.forEach(d => {
+      blocks[d] = {};
+      for (let i = 0; i < hours.length; i++) {
+        const h = hours[i], s = sig(slotKey(d, h));
+        if (!s) { blocks[d][h] = { span: 1, turmas: [] }; continue; }
+        let span = 1;
+        while (i + span < hours.length && sig(slotKey(d, hours[i + span])) === s) { blocks[d][hours[i + span]] = 'skip'; span++; }
+        blocks[d][h] = { span, turmas: cell[slotKey(d, h)] };
+        i += span - 1;
+      }
+    });
+    return { hours, blocks, cell };
+  }, [turmas, selected]);
+}
+
+function Horario({ turmas, selected, statusOf, colorOf, onToggle, onClear, onShowInfo, semestre, setToast }) {
   const [activeCell, setActiveCell] = useState(null);
+  const [mobileDay, setMobileDay] = useState(DAYS[0]);
+  const { hours, blocks, cell } = useGradeLayout(turmas, selected);
 
-  const approvedSet = useMemo(() =>
-    new Set(Object.entries(paid).filter(([, v]) => v === 'APROVADO').map(([k]) => k)), [paid]);
-
-  const slotMap = useMemo(() => {
+  const bySlot = useMemo(() => {
     const m = {};
-    DAYS.forEach(d => SLOTS.forEach(s => { m[slotKey(d, s)] = []; }));
-    turmas.forEach(t => t.slots.forEach(sk => m[sk]?.push(t)));
+    turmas.forEach(t => t.slots.forEach(sk => { (m[sk] = m[sk] || []).push(t); }));
     return m;
   }, [turmas]);
 
-  const availableSet = useMemo(() =>
-    new Set(turmas.filter(t => {
-      if (paid[t.Codigo] === 'APROVADO') return false;
-      return checkPrereqs(t.Pre_Requisitos, approvedSet);
-    }).map(turmaLabel)),
-    [turmas, paid, approvedSet]);
+  const availCount = (d, h) => (bySlot[slotKey(d, h)] || []).filter(t => statusOf(t).status === 'ok').length;
+  const conflitos = Object.values(cell).some(l => l.length > 1);
+  const totalCH = selected.reduce((s, t) => s + t.CH, 0);
+  const horasSemana = selected.reduce((s, t) => s + t.slots.length, 0);
 
-  function availableForSlot(day, slot) {
-    const sk = slotKey(day, slot);
-    return (slotMap[sk] || []).filter(t => availableSet.has(turmaLabel(t)));
+  function renderBlock(d, h, mobile) {
+    const b = blocks[d][h];
+    if (b === 'skip') return null;
+    const conflict = b.turmas.length > 1;
+    const n = b.turmas.length === 0 ? availCount(d, h) : 0;
+    const onClick = () => setActiveCell({ day: d, hour: h });
+    if (mobile) {
+      return (
+        <div key={h} className={`tt-mobile-slot ${conflict ? 'conflict' : b.turmas.length ? 'filled' : 'empty'}`} onClick={onClick}>
+          <div className="tt-mobile-time">{pad2(h)}:00–{pad2(h + b.span)}:00 {conflict && <span className="badge badge-red badge-xs">conflito</span>}</div>
+          {b.turmas.length ? b.turmas.map(t => (
+            <div key={turmaKey(t)} className="tt-mobile-disc" style={{ borderLeftColor: colorOf(t) }}>
+              {t.Disciplina} <span className="cell-turma">T{t.Turma}{t.Local && t.Local !== 'A DEFINIR' ? ` · ${t.Local}` : ''}</span>
+            </div>
+          )) : <div className="tt-mobile-empty">{n > 0 ? `+ ${n} turma${n > 1 ? 's' : ''} disponíve${n > 1 ? 'is' : 'l'}` : 'Livre'}</div>}
+        </div>
+      );
+    }
+    return (
+      <td key={d} rowSpan={b.span} onClick={onClick}
+        className={conflict ? 'conflict' : b.turmas.length ? 'filled' : 'empty'}
+        title={b.turmas.length ? b.turmas.map(t => `${t.Disciplina} (T${t.Turma})\n${t.Horarios}`).join('\n───\n') : n ? `${n} turma(s) disponível(is)` : ''}>
+        {b.turmas.length === 0
+          ? <div className={`cell-add${n ? ' has' : ''}`}>{n ? `+${n}` : ''}</div>
+          : <div className="cell-content">
+            {conflict && <div className="cell-conflict-badge">⚠ CONFLITO</div>}
+            {b.turmas.map(t => (
+              <div key={turmaKey(t)} className="cell-block" style={{ '--c': colorOf(t) }}>
+                <div className="cell-disc-name">{t.Disciplina}</div>
+                <div className="cell-turma">T{t.Turma}{t.Local && t.Local !== 'A DEFINIR' ? ` · ${t.Local}` : ''}</div>
+              </div>
+            ))}
+          </div>}
+      </td>
+    );
   }
 
-  const cellMap = useMemo(() => {
-    const m = {};
-    DAYS.forEach(d => SLOTS.forEach(s => { m[slotKey(d, s)] = []; }));
-    selectedTurmas.forEach(lbl => {
-      const t = turmas.find(t => turmaLabel(t) === lbl);
-      if (t) t.slots.forEach(sk => { if (m[sk]) m[sk].push(lbl); });
-    });
-    return m;
-  }, [selectedTurmas, turmas]);
-
-  function handleSelect(label) {
-    setSelectedTurmas(prev => prev.includes(label) ? prev : [...prev, label]);
-    setDirty(true); setActiveCell(null);
-  }
-  function handleRemove(label) {
-    setSelectedTurmas(prev => prev.filter(l => l !== label));
-    setDirty(true);
-  }
-
-  const conflicts = useMemo(() => {
-    const c = new Set();
-    Object.entries(cellMap).forEach(([, lbls]) => { if (lbls.length > 1) lbls.forEach(l => c.add(l)); });
-    return c;
-  }, [cellMap]);
-
-  const totalCH = selectedTurmas.reduce((s, lbl) => {
-    const t = turmas.find(t => turmaLabel(t) === lbl);
-    return s + (t ? (+t.CH || 0) : 0);
-  }, 0);
-
-  function buildTooltip(labels) {
-    return labels.map(lbl => {
-      const t = turmas.find(t => turmaLabel(t) === lbl);
-      if (!t) return lbl;
-      return [t.Disciplina, `Prof: ${t.Docentes || '—'}`, `Local: ${t.Local || '—'}`].join('\n');
-    }).join('\n─────\n');
-  }
+  const icsOk = semestre.inicio && semestre.fim;
 
   return (
     <div className="gap-12">
-      {conflicts.size > 0 && (
-        <div className="conflict-warn">Atenção: Conflito de horário detectado: {[...conflicts].join(', ')}</div>
-      )}
+      {conflitos && <div className="conflict-warn">Há conflito de horário na sua grade — clique na célula vermelha para resolver.</div>}
 
       <div className="card">
         <div className="card-header">
           <div>
-            <div className="card-title">Grade Horária</div>
-            <div className="card-sub">Clique em uma célula para ver turmas disponíveis filtradas por pré-requisito</div>
+            <div className="card-title">Grade {semestre.id}</div>
+            <div className="card-sub">Clique em um horário para ver as turmas disponíveis · o número indica quantas você pode cursar</div>
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {selectedTurmas.length > 0 && (
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button className="btn btn-ghost" onClick={() => exportToImage('timetable-img', '2026_2')} style={{ padding: '7px 12px' }}>
-                  Baixar Imagem
-                </button>
-                <button className="btn btn-ghost" onClick={() => exportToIcal(selectedTurmas, turmas)} style={{ padding: '7px 12px' }}>
-                  Exportar .ics
-                </button>
-              </div>
-            )}
-            <span className="badge badge-navy">{selectedTurmas.length} selecionadas</span>
-            <span className="badge badge-teal">{totalCH}h total</span>
+          <div className="btn-row">
+            <span className="badge badge-navy">{selected.length} disciplinas</span>
+            <span className="badge badge-teal">{totalCH}h · {horasSemana}h/semana</span>
           </div>
         </div>
         <div className="card-body" style={{ padding: 16 }}>
-          {/* Desktop grid */}
           <div className="timetable-wrap" id="timetable-img">
             <table className="timetable">
               <thead>
-                <tr>
-                  <th>Horário</th>
-                  {DAYS.map(d => <th key={d}>{DAY_LABELS[d]}</th>)}
-                </tr>
+                <tr><th>Horário</th>{DAYS.map(d => <th key={d}>{DAY_LABELS[d]}</th>)}</tr>
               </thead>
               <tbody>
-                {SLOTS.map(s => (
-                  <tr key={s}>
-                    <td className="slot-label">{SLOT_LABELS[String(s).padStart(2, '0')]}</td>
-                    {DAYS.map(d => {
-                      const sk = slotKey(d, s);
-                      const labels = cellMap[sk] || [];
-                      const isEmpty = labels.length === 0;
-                      const isConflict = labels.length > 1;
-                      const avail = availableForSlot(d, s);
-                      return (
-                        <td key={d}
-                          id={`cell-${d}-${s}`}
-                          className={`${isConflict ? 'conflict' : isEmpty ? 'empty' : 'filled'}`}
-                          title={!isEmpty ? buildTooltip(labels) : avail.length > 0 ? `${avail.length} disciplina(s) disponível(is)` : ''}
-                          onClick={() => setActiveCell({ day: d, slot: s })}>
-                          {isEmpty ? (
-                            <div className="cell-add"
-                              style={{
-                                opacity: avail.length > 0 ? 1 : .25,
-                                color: avail.length > 0 ? 'var(--blue-l)' : 'var(--border)'
-                              }}>
-                              {avail.length > 0 ? '+' : '–'}
-                            </div>
-                          ) : (
-                            <div className="cell-content">
-                              {isConflict && <div className="cell-conflict-badge">⚠ CONFLITO</div>}
-                              {labels.map((lbl, i) => {
-                                const t = turmas.find(t => turmaLabel(t) === lbl);
-                                return (
-                                  <div key={i}>
-                                    <div className="cell-disc-name" style={{ marginBottom: '1px', display: 'flex', alignItems: 'center', gap: '3px' }}>
-                                      {t?.Disciplina || lbl}
-                                      {t?.isEquivalent && <span className="badge-gold" style={{ fontSize: '7px', padding: '0px 2px', borderRadius: '2px' }} title={`Equivalente a ${t.equivalentOf}`}>EQ</span>}
-                                    </div>
-
-                                    <div className="cell-turma">
-                                      <span style={{ opacity: 0.7 }}>T{t?.Turma}</span>
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </td>
-                      );
-                    })}
+                {hours.map(h => (
+                  <tr key={h}>
+                    <td className="slot-label">{hourLabel(h)}</td>
+                    {DAYS.map(d => renderBlock(d, h, false))}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          {/* Mobile day-view */}
-          <TimetableMobile
-            cellMap={cellMap}
-            availableForSlot={availableForSlot}
-            turmas={turmas}
-            onCellClick={(d, s) => setActiveCell({ day: d, slot: s })}
-          />
+          <div className="tt-mobile">
+            <div className="tt-mobile-tabs">
+              {DAYS.map(d => (
+                <button key={d} className={`tt-mobile-tab ${mobileDay === d ? 'active' : ''}`} onClick={() => setMobileDay(d)}>
+                  {DAY_LABELS[d].slice(0, 3)}
+                </button>
+              ))}
+            </div>
+            {hours.map(h => renderBlock(mobileDay, h, true))}
+          </div>
         </div>
       </div>
 
-      {selectedTurmas.length > 0 && (
-        <div className="selected-panel">
-          <div className="selected-panel-title">Disciplinas selecionadas</div>
-          <div className="chip-list">
-            {selectedTurmas.map(lbl => {
-              const t = turmas.find(t => turmaLabel(t) === lbl);
-              return (
-                <div key={lbl} className={`chip ${t?.Natureza === 'OBRIGATORIO' ? 'obrig' : 'opta'}`}>
-                  <span>{lbl}</span>
-                  <button className="chip-rm" onClick={() => handleRemove(lbl)}>&times;</button>
+      {selected.length > 0 && (
+        <div className="card">
+          <div className="card-header">
+            <div className="card-title">Disciplinas na grade</div>
+            <div className="btn-row">
+              <button className="btn btn-ghost" onClick={() => exportToImage('timetable-img', semestre.id.replace('.', '_'))}>
+                <span className="material-icons btn-icon">image</span>Baixar imagem
+              </button>
+              <button className="btn btn-ghost" disabled={!icsOk}
+                title={icsOk ? 'Importe no Google Agenda, Outlook ou Apple Calendar' : 'As datas do semestre ainda não foram divulgadas'}
+                onClick={() => exportToIcal(selected, semestre)}>
+                <span className="material-icons btn-icon">event</span>Exportar .ics
+              </button>
+              <button className="btn btn-ghost btn-danger" onClick={() => { if (confirm(`Remover todas as disciplinas da grade ${semestre.id}?`)) onClear(); }}>
+                Limpar grade
+              </button>
+            </div>
+          </div>
+          <div className="selected-list">
+            {selected.map(t => (
+              <div key={turmaKey(t)} className="selected-item" style={{ '--c': colorOf(t) }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="clickable selected-name" onClick={() => onShowInfo(t)}>{t.Disciplina} <span className="cell-turma">T{t.Turma}</span></div>
+                  <div className="row-meta">{t.Codigo} · {t.CH}h · {t.Horarios}</div>
                 </div>
-              );
-            })}
+                {statusOf(t).conflitos.length > 0 && <span className="badge badge-red">Conflito</span>}
+                <button className="chip-rm" onClick={() => onToggle(t)} aria-label={`Remover ${t.Disciplina}`}>&times;</button>
+              </div>
+            ))}
           </div>
         </div>
       )}
 
       {activeCell && (
         <CellPickerModal
-          day={activeCell.day}
-          slot={activeCell.slot}
-          availableTurmas={availableForSlot(activeCell.day, activeCell.slot)}
-          selectedLabels={selectedTurmas}
-          onSelect={handleSelect}
-          onRemove={lbl => { handleRemove(lbl); }}
+          day={activeCell.day} hour={activeCell.hour}
+          turmasNoSlot={bySlot[slotKey(activeCell.day, activeCell.hour)] || []}
+          statusOf={statusOf}
+          onToggle={t => { onToggle(t); if (statusOf(t).status !== 'selecionada') setActiveCell(null); }}
           onClose={() => setActiveCell(null)}
-          setToast={setToast}
-          onShowPrereqs={onShowPrereqs}
+          onShowInfo={onShowInfo}
         />
-
-
       )}
     </div>
   );
 }
 
-
-
 // ── App ───────────────────────────────────────────────────────────────────────
 const VIEW_TITLES = {
-  inicio: ['Início', 'Bem-vindo ao Planejador Acadêmico UFCA'],
-  pagas: ['Disciplinas Pagas', 'Registre suas aprovações para habilitar a verificação de pré-requisitos'],
-  horario: ['Horário', 'Grade filtrada por pré-requisitos e disponibilidade'],
+  inicio: ['Início', 'Seu progresso e o que dá para cursar'],
+  pagas: ['Disciplinas Pagas', 'Registre suas aprovações para liberar os pré-requisitos'],
+  ofertas: ['Turmas Ofertadas', 'Todas as turmas do semestre, filtradas para você'],
+  horario: ['Minha Grade', 'Monte seu horário sem conflitos'],
 };
 
 function App() {
   const [view, setView] = useState('inicio');
   const [curriculo, setCurriculo] = useState([]);
+  const [semestres, setSemestres] = useState([]);
+  const [semId, setSemId] = useState(null);
   const [turmas, setTurmas] = useState([]);
-  const [paid, setPaid] = useState({});
-  const [selectedTurmas, setSelectedTurmas] = useState([]);
-  const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [state, setState] = useState(loadState);
   const [toast, setToast] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activePrereq, setActivePrereq] = useState(null);
+  const [info, setInfo] = useState(null);
+  const turmasCache = useRef({});
 
+  const paid = state.paid;
+  const setPaid = updater => setState(s => ({ ...s, paid: typeof updater === 'function' ? updater(s.paid) : updater }));
+  const semestre = semestres.find(s => s.id === semId) || { id: semId || '' };
+
+  // Navegação por hash (#inicio, #pagas, ...)
   useEffect(() => {
-    const handleHash = () => {
+    const onHash = () => {
       const h = window.location.hash.replace('#', '') || 'inicio';
-      if (NAV.some(n => n.id === h)) setView(h);
+      if (NAV.some(n => n.id === h)) { setView(h); setInfo(null); }
     };
-    window.addEventListener('hashchange', handleHash);
-    handleHash();
-    return () => window.removeEventListener('hashchange', handleHash);
+    window.addEventListener('hashchange', onHash);
+    onHash();
+    return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const setViewWithHash = (v) => {
-    window.location.hash = v;
-  };
-
+  // Salvamento automático
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', 'dark');
+    try { saveState(state); } catch (e) { setToast({ msg: 'Não foi possível salvar no navegador: ' + e.message, type: 'warn' }); }
+  }, [state]);
+
+  // Carga inicial: currículo + lista de semestres
+  useEffect(() => {
+    (async () => {
+      try {
+        localStorage.removeItem(LEGACY_TURMAS_KEY); // upload manual antigo: sobrescrevia os dados oficiais
+        const [curr, sems] = await Promise.all([
+          fetchCSV('./data/estrutura_curricular.csv'),
+          fetch('./data/semestres.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('semestres.json'); return r.json(); }),
+        ]);
+        setCurriculo(curr);
+        setSemestres(sems);
+        setSemId(sems.some(s => s.id === state.semestre) ? state.semestre : sems[0].id);
+      } catch (e) {
+        console.error(e);
+        setLoadError(e.message);
+        setLoading(false);
+      }
+    })();
   }, []);
 
-  async function loadAll() {
-    try {
-      // 1. Carregar currículo (Sempre CSV para velocidade)
-      const curr = await fetchCSV('./data/estrutura_curricular.csv');
-
-      // 2. Carregar turmas (localStorage > CSV)
-      let turmasRaw;
-      const custom = localStorage.getItem('ufca_turmas_customizadas');
-      if (custom) {
-        turmasRaw = JSON.parse(custom);
-      } else {
-        turmasRaw = await fetchCSV('./data/turmas_2026_2.csv');
-      }
-
-      // 3. Processar e enriquecer turmas (Equivalências como informação visual)
-      const currMap = {};
-      const equivalentTo = {}; // Mapeia código equivalente -> info da original obrigatória
-      curr.forEach(c => {
-        currMap[c.Codigo] = c;
-        if (c.Natureza === 'OBRIGATORIO' && c.Equivalencias) {
-          const codes = c.Equivalencias.match(/[A-Z]{2,4}\d{4}/g) || [];
-          codes.forEach(code => {
-            if (!equivalentTo[code]) {
-              equivalentTo[code] = {
-                originalCodigo: c.Codigo,
-                originalDisciplina: c.Disciplina,
-                Nivel: c.Nivel,
-                Pre_Requisitos: c.Pre_Requisitos
-              };
-            }
-          });
+  // Turmas do semestre selecionado
+  useEffect(() => {
+    if (!semId || !curriculo.length) return;
+    const sem = semestres.find(s => s.id === semId);
+    (async () => {
+      try {
+        if (!turmasCache.current[semId]) {
+          turmasCache.current[semId] = processTurmas(await fetchCSV(`./data/${sem.arquivo}`), curriculo);
         }
-      });
-
-      const processedTurmas = turmasRaw.map(t => {
-        const info = currMap[t.Codigo] || {};
-        let isEquivalent = false;
-        let equivalentOf = null;
-        let prereqs = info.Pre_Requisitos || '';
-        let nivel = info.Nivel || '-';
-        let natureza = info.Natureza || 'OPTATIVO';
-
-        // Verificar equivalências: se a turma NÃO é obrigatória diretamente,
-        // mas é equivalente a uma obrigatória, marcamos visualmente
-        if (natureza !== 'OBRIGATORIO') {
-          const equivInfo = equivalentTo[t.Codigo];
-          if (equivInfo) {
-            isEquivalent = true;
-            equivalentOf = equivInfo.originalDisciplina;
-            // Usar pré-requisitos da disciplina original para filtragem
-            if (!prereqs) prereqs = equivInfo.Pre_Requisitos || '';
-            if (nivel === '-') nivel = equivInfo.Nivel || '-';
-            // Manter natureza original (OPTATIVO) - equivalência é só informação visual
+        const list = turmasCache.current[semId];
+        setTurmas(list);
+        setState(s => {
+          const next = { ...s, semestre: semId };
+          // migra a grade antiga (rótulos "DISCIPLINA (T01)") para o semestre 2026.2
+          if (semId === '2026.2' && s.legacyLabels && !s.grades['2026.2']) {
+            const keys = list.filter(t => s.legacyLabels.includes(`${t.Disciplina} (T${t.Turma})`)).map(turmaKey);
+            next.grades = { ...s.grades, '2026.2': keys };
+            next.legacyLabels = null;
           }
-        }
+          return next;
+        });
+      } catch (e) {
+        console.error(e);
+        setToast({ msg: 'Erro ao carregar turmas: ' + e.message, type: 'warn' });
+      } finally { setLoading(false); }
+    })();
+  }, [semId, curriculo]);
 
-        return {
-          ...t,
-          // Normalizar chaves para o frontend
-          Disciplina: t.Disciplina,
-          Codigo: t.Codigo,
-          Turma: t.Turma,
-          Docentes: t['Docente(s)'] || t.Docentes,
-          CH: t['CH (h)'] || t.CH,
-          Horarios: t['Dias/Horarios'] || t.Horarios,
-          Local: t.Local,
-          // Dados do currículo
-          Natureza: natureza,
-          Nivel: nivel,
-          Pre_Requisitos: prereqs,
-          CH_Total: info.CH_Total || t['CH (h)'] || t.CH,
-          // Flag de equivalência (informação visual apenas)
-          isEquivalent,
-          equivalentOf,
-          // Gerar slots
-          slots: parseHorario(t['Dias/Horarios'] || t.Horarios)
-        };
-      });
+  const approvedSet = useMemo(() => new Set(Object.keys(paid).filter(k => paid[k] === 'APROVADO')), [paid]);
+  const gradeKeys = state.grades[semId] || [];
+  const selected = useMemo(() => gradeKeys.map(k => turmas.find(t => turmaKey(t) === k)).filter(Boolean), [gradeKeys, turmas]);
 
+  const colorOf = useMemo(() => {
+    const map = {};
+    selected.forEach((t, i) => { map[t.Codigo] = PALETTE[i % PALETTE.length]; });
+    return t => map[t.Codigo] || 'var(--blue)';
+  }, [selected]);
 
-      // 4. Carregar estado do localStorage
-      const savedState = localStorage.getItem('ufca_planner_state');
-      const state = savedState ? JSON.parse(savedState) : { paid: {}, selectedTurmas: [] };
+  // Situação de cada turma para o aluno
+  const statusOf = useMemo(() => {
+    const selKeys = new Set(selected.map(turmaKey));
+    const slotOwners = {};
+    selected.forEach(t => t.slots.forEach(sk => { (slotOwners[sk] = slotOwners[sk] || []).push(t); }));
+    const nameOf = Object.fromEntries(curriculo.map(c => [c.Codigo, c.Disciplina]));
+    const cache = new Map();
+    return t => {
+      const k = turmaKey(t);
+      if (cache.has(k)) return cache.get(k);
+      const conflitos = [...new Set(t.slots.flatMap(sk => (slotOwners[sk] || [])
+        .filter(o => o.Codigo !== t.Codigo).map(o => o.Disciplina)))];
+      let status;
+      let faltando = [];
+      if (selKeys.has(k)) status = 'selecionada';
+      else if (approvedSet.has(t.Codigo) || (t.originalCodigo && approvedSet.has(t.originalCodigo))) status = 'aprovada';
+      else if (!checkPrereqs(t.Pre_Requisitos, approvedSet)) {
+        status = 'bloqueada';
+        faltando = [...new Set(codesIn(t.Pre_Requisitos).filter(c => !approvedSet.has(c)))].map(c => nameOf[c] || c);
+      } else status = conflitos.length ? 'conflito' : 'ok';
+      const r = { status, conflitos, faltando };
+      cache.set(k, r);
+      return r;
+    };
+  }, [selected, approvedSet, curriculo]);
 
-      setCurriculo(curr);
-      setTurmas(processedTurmas);
-      setPaid(state.paid || {});
-      setSelectedTurmas(state.selectedTurmas || []);
-    } catch (e) {
-      setToast({ msg: 'Erro ao carregar dados: ' + e.message, type: 'error' });
-      console.error(e);
-    } finally { setLoading(false); }
+  function setGrade(fn) {
+    setState(s => ({ ...s, grades: { ...s.grades, [semId]: fn(s.grades[semId] || []) } }));
   }
 
-  useEffect(() => { loadAll(); }, []);
+  function toggleTurma(t) {
+    const k = turmaKey(t);
+    if (gradeKeys.includes(k)) {
+      setGrade(keys => keys.filter(x => x !== k));
+      return;
+    }
+    const outra = selected.find(o => o.Codigo === t.Codigo);
+    setGrade(keys => [...keys.filter(x => !outra || x !== turmaKey(outra)), k]);
+    const st = statusOf(t);
+    const coreqPend = codesIn(t.Co_Requisitos).filter(c => !approvedSet.has(c) && !selected.some(s => s.Codigo === c));
+    if (outra) setToast({ msg: `Trocada para a turma ${t.Turma} de ${t.Disciplina}.`, type: 'ok' });
+    else if (st.conflitos.length) setToast({ msg: `Atenção: ${t.Disciplina} conflita com ${st.conflitos.join(', ')}.`, type: 'warn' });
+    else if (st.status === 'bloqueada') setToast({ msg: `Adicionada, mas faltam pré-requisitos: ${st.faltando.join(', ')}.`, type: 'warn' });
+    else if (coreqPend.length) setToast({ msg: `Lembre-se do co-requisito: ${coreqPend.map(c => curriculo.find(x => x.Codigo === c)?.Disciplina || c).join(', ')}.`, type: 'warn' });
+    else setToast({ msg: `${t.Disciplina} adicionada à grade.`, type: 'ok' });
+  }
 
-  async function save() {
-    setSaving(true);
+  function exportBackup() {
+    const data = { app: 'planejador-ufca', exportadoEm: new Date().toISOString(), paid: state.paid, grades: state.grades };
+    downloadBlob(JSON.stringify(data, null, 2), `planejador_ufca_backup_${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
+  }
+
+  async function importBackup(file) {
     try {
-      const stateToSave = { paid, selectedTurmas, plans: {} };
-      localStorage.setItem('ufca_planner_state', JSON.stringify(stateToSave));
-      setDirty(false);
-      setToast({ msg: 'Salvo com sucesso no seu navegador!', type: 'ok' });
+      const data = JSON.parse(await file.text());
+      const imported = data.paid ? data : data.version === 2 ? data : null;
+      if (!imported || typeof imported.paid !== 'object') throw new Error('arquivo não reconhecido');
+      // aceita também o formato antigo { paid, selectedTurmas }
+      const grades = imported.grades || {};
+      const legacyLabels = !imported.grades && imported.selectedTurmas ? imported.selectedTurmas : null;
+      if (!confirm('Substituir seus dados atuais pelos do backup?')) return;
+      setState(s => ({ ...s, paid: imported.paid, grades, legacyLabels }));
+      if (legacyLabels) { delete turmasCache.current['2026.2']; setSemId('2026.2'); }
+      setToast({ msg: 'Backup importado.', type: 'ok' });
     } catch (e) {
-      setToast({ msg: 'Erro ao salvar: ' + e.message, type: 'error' });
-    } finally { setSaving(false); }
+      setToast({ msg: 'Não foi possível importar: ' + e.message, type: 'warn' });
+    }
   }
 
-  const nAprov = Object.values(paid).filter(v => v === 'APROVADO').length;
+  const nAprov = curriculo.filter(c => approvedSet.has(c.Codigo)).length;
+  const ofertadas = useMemo(() => new Set(turmas.flatMap(t => [t.Codigo, t.originalCodigo].filter(Boolean))), [turmas]);
   const [viewTitle, viewSub] = VIEW_TITLES[view] || ['', ''];
 
-  if (loading) return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', flexDirection: 'column', gap: 12, color: 'var(--blue-l)', fontFamily: 'Sora,sans-serif' }}>
-      <div style={{ fontWeight: 600, fontSize: 15 }}>Carregando planejador...</div>
+  if (loadError) return (
+    <div className="splash">
+      <div className="splash-title">Não foi possível carregar os dados</div>
+      <div className="splash-sub">
+        {location.protocol === 'file:'
+          ? 'O navegador bloqueia a leitura dos arquivos quando o index.html é aberto direto do disco. Rode um servidor local (ex.: python -m http.server) ou use a versão publicada.'
+          : `Detalhe: ${loadError}`}
+      </div>
     </div>
   );
+  if (loading) return <div className="splash"><div className="splash-title">Carregando planejador...</div></div>;
 
   return (
     <>
-      <Sidebar
-        view={view} setView={setViewWithHash}
-        nc={curriculo.length} nt={turmas.length} nAprov={nAprov}
-        mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)}
-      />
+      <Sidebar view={view} setView={setView} nc={curriculo.length} nt={turmas.length} nAprov={nAprov} semestre={semestre.id}
+        mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} />
       <div className="main">
-        <div className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {view !== 'inicio' ? (
-              <button className="mobile-menu-btn" onClick={() => setViewWithHash('inicio')} title="Voltar para o Início">←</button>
-            ) : null}
-            <div>
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="mobile-menu-btn" onClick={() => setMobileMenuOpen(true)} aria-label="Abrir menu">
+              <span className="material-icons">menu</span>
+            </button>
+            <div style={{ minWidth: 0 }}>
               <div className="topbar-title">{viewTitle}</div>
               <div className="topbar-sub">{viewSub}</div>
             </div>
           </div>
-          <button id="save-btn" className="topbar-save" onClick={save} disabled={saving}>
-            {saving ? 'Salvando...' : 'Salvar'}
-          </button>
-        </div>
-        <div className="content">
-          {view === 'inicio' && <Inicio curriculo={curriculo} turmas={turmas} paid={paid} selectedTurmas={selectedTurmas} setView={setViewWithHash} />}
-          {view === 'pagas' && <DisciplinasPagas curriculo={curriculo} paid={paid} setPaid={setPaid} setDirty={setDirty} setToast={setToast} onShowPrereqs={setActivePrereq} />}
-          {view === 'horario' && <Horario2026 turmas={turmas} curriculo={curriculo} paid={paid} selectedTurmas={selectedTurmas} setSelectedTurmas={setSelectedTurmas} setDirty={setDirty} setToast={setToast} onShowPrereqs={setActivePrereq} />}
-        </div>
+          <div className="topbar-right">
+            <span className="autosave" title="Seus dados são salvos automaticamente neste navegador">
+              <span className="material-icons">cloud_done</span><span className="autosave-txt">Salvo</span>
+            </span>
+            <label className="sem-select">
+              <span className="sem-select-label">Semestre</span>
+              <select value={semId || ''} onChange={e => setSemId(e.target.value)}>
+                {semestres.map(s => <option key={s.id} value={s.id}>{s.id}{s.previa ? ' (prévia)' : ''}</option>)}
+              </select>
+            </label>
+          </div>
+        </header>
+        <main className="content">
+          {semestre.aviso && view !== 'pagas' && (
+            <div className="notice"><span className="material-icons">info</span><span>{semestre.aviso}</span></div>
+          )}
+          {view === 'inicio' && <Inicio curriculo={curriculo} paid={paid} turmas={turmas} statusOf={statusOf} selected={selected} semestre={semestre}
+            onToggle={toggleTurma} onShowInfo={setInfo} onExport={exportBackup} onImport={importBackup} />}
+          {view === 'pagas' && <DisciplinasPagas curriculo={curriculo} paid={paid} setPaid={setPaid} onShowInfo={setInfo} ofertadas={ofertadas} />}
+          {view === 'ofertas' && <Ofertas turmas={turmas} statusOf={statusOf} onToggle={toggleTurma} onShowInfo={setInfo} semestre={semestre} />}
+          {view === 'horario' && <Horario turmas={turmas} selected={selected} statusOf={statusOf} colorOf={colorOf} onToggle={toggleTurma}
+            onClear={() => setGrade(() => [])} onShowInfo={setInfo} semestre={semestre} setToast={setToast} />}
+        </main>
       </div>
       {toast && <Toast msg={toast.msg} type={toast.type} onDone={() => setToast(null)} />}
-      {activePrereq && (
-        <PrereqModal
-          subject={activePrereq}
-          curriculo={curriculo}
-          onClose={() => setActivePrereq(null)}
-        />
-      )}
+      {info && <InfoModal subject={info} curriculo={curriculo} approvedSet={approvedSet} onClose={() => setInfo(null)} />}
     </>
   );
 }
