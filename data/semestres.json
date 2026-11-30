@@ -1,0 +1,14 @@
+[
+  {
+    "id": "2027.1",
+    "arquivo": "turmas_2027_1.csv",
+    "previa": true,
+    "aviso": "Prévia: turmas solicitadas pela coordenação (situação \"Pendente\" no SIGAA). Horários ainda podem mudar e docentes e salas não foram definidos."
+  },
+  {
+    "id": "2026.2",
+    "arquivo": "turmas_2026_2.csv",
+    "inicio": "2026-08-11",
+    "fim": "2026-12-20"
+  }
+]
